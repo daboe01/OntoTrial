@@ -887,6 +887,17 @@ our %LOINC_PLAUSIBLE = (
     'LOINC:64818-A'  => { unit => '%.s',         min => 0,   max => 300,  require => 1 },  # Phako-Zeitleistungswert links
     'LOINC:64819-A'  => { unit => 'diopter',     min => -10, max => 40,   require => 1 },  # IOL-Stärke rechts
     'LOINC:64820-A'  => { unit => 'diopter',     min => -10, max => 40,   require => 1 },  # IOL-Stärke links
+    # PATCH 2026-12-22: Keratoplastik
+    'LOINC:64827-A'  => { unit => 'mm',          min => 4,   max => 10.5, require => 1 },  # Trepanation Empfänger rechts
+    'LOINC:64828-A'  => { unit => 'mm',          min => 4,   max => 10.5, require => 1 },  # Trepanation Empfänger links
+    'LOINC:64829-A'  => { unit => 'mm',          min => 4,   max => 10.5, require => 1 },  # Transplantat rechts
+    'LOINC:64830-A'  => { unit => 'mm',          min => 4,   max => 10.5, require => 1 },  # Transplantat links
+    'LOINC:64833-A'  => { unit => '{sutures}',   min => 2,   max => 16,   require => 1 },  # Situationsnähte rechts
+    'LOINC:64834-A'  => { unit => '{sutures}',   min => 2,   max => 16,   require => 1 },  # Situationsnähte links
+    'LOINC:64839-A'  => { unit => '{sutures}',   min => 0,   max => 2,    require => 1 },  # fortlaufende Fäden liegend rechts
+    'LOINC:64840-A'  => { unit => '{sutures}',   min => 0,   max => 2,    require => 1 },  # fortlaufende Fäden liegend links
+    'LOINC:64843-A'  => { unit => '{clock_hours}', min => 0.25, max => 12, require => 1 },  # Femto: manuell vervollständigt, Ausdehnung rechts
+    'LOINC:64844-A'  => { unit => '{clock_hours}', min => 0.25, max => 12, require => 1 },  # Femto: manuell vervollständigt, Ausdehnung links
 );
 
 sub loinc_value_plausible {
@@ -1292,6 +1303,486 @@ sub cataract_backfill_packet {
 }
 
 # =========================================================================
+# PATCH 2026-12-22: KERATOPLASTIK-PARAMETER AUS OP-BERICHTEN UND BRIEFEN
+# Für die Studie zum Astigmatismus nach PKP (Böhringer/Reinhard): Trepanations-
+# und Transplantatdurchmesser, Nahttechnik, Zahl der Situations-/Kardinalnähte und
+# Trepanationsverfahren. LOINC hat dafür keine Codes; lokale Analogcodes je Auge
+# (Fortsetzung der Reihe 648xx-A):
+#   LOINC:64827-A / 64828-A  Empfänger-Trepanationsdurchmesser r / l   (mm)
+#   LOINC:64829-A / 64830-A  Transplantatdurchmesser (Spender) r / l   (mm)
+#   LOINC:64831-A / 64832-A  Nahttechnik r / l          (Text, NCIT:C25250)
+#   LOINC:64833-A / 64834-A  Zahl der Situationsnähte r / l  ({sutures})
+#   LOINC:64835-A / 64836-A  Trepanationsverfahren r / l    (Text, NCIT:C25250)
+#   LOINC:64837-A / 64838-A  Lage/Art des Transplantats r / l (Text: Eccentric graft, Tectonic graft),
+#                            nur wenn der Bericht es nennt; sonst kein Eintrag (zentral nicht belegt)
+#   LOINC:64839-A / 64840-A  noch liegende fortlaufende Fäden r / l ({sutures}, 0–2; Befund des Termins)
+#   LOINC:64841-A / 64842-A  Femto-Schnitt manuell vervollständigt r / l (Text: mit Schere / stumpf gelöst)
+#   LOINC:64843-A / 64844-A  Ausdehnung der manuellen Vervollständigung r / l ({clock_hours}, nur wenn genannt)
+# Regelbasiert, ohne Sprachmodell (Anfragen an das Modell bleiben unverändert).
+# "PKP 7,5/7,6 mm": kleinerer Wert = Empfänger, größerer = Spender (Konvention;
+# bei gleichen Werten beide). Datum: OP-Bericht -> OP-Tag; sonst ein Datum in
+# derselben Zeile ("Z. n. PKP 8,0/8,1 mm 03/2015"), sonst das Briefdatum.
+# Seite: Zeile, dann Dokument (OP-Bericht-Kopf bzw. eindeutige Seite im KP-Kontext),
+# dann die Seite der Keratoplastik-Prozedur des Pakets.
+# Abschalten in der Pipeline: ONTOTRIAL_KP_PARAMS=0 (der Nachtrag läuft trotzdem).
+# =========================================================================
+our %KP_OP_LOINC = (
+    host_diam  => { R => ['LOINC:64827-A', 'Right eye Keratoplasty recipient trephination diameter (local code)'],
+                    L => ['LOINC:64828-A', 'Left eye Keratoplasty recipient trephination diameter (local code)'],
+                    unit => 'mm', mod_unit => 'mm' },
+    donor_diam => { R => ['LOINC:64829-A', 'Right eye Keratoplasty donor graft diameter (local code)'],
+                    L => ['LOINC:64830-A', 'Left eye Keratoplasty donor graft diameter (local code)'],
+                    unit => 'mm', mod_unit => 'mm' },
+    suture     => { R => ['LOINC:64831-A', 'Right eye Keratoplasty suture technique (local code)'],
+                    L => ['LOINC:64832-A', 'Left eye Keratoplasty suture technique (local code)'],
+                    text => 1 },
+    cardinal   => { R => ['LOINC:64833-A', 'Right eye Keratoplasty cardinal sutures, number (local code)'],
+                    L => ['LOINC:64834-A', 'Left eye Keratoplasty cardinal sutures, number (local code)'],
+                    unit => '{sutures}', mod_unit => '{sutures}' },
+    trephine   => { R => ['LOINC:64835-A', 'Right eye Keratoplasty trephination method (local code)'],
+                    L => ['LOINC:64836-A', 'Left eye Keratoplasty trephination method (local code)'],
+                    text => 1 },
+    position   => { R => ['LOINC:64837-A', 'Right eye Keratoplasty graft position or purpose (local code)'],
+                    L => ['LOINC:64838-A', 'Left eye Keratoplasty graft position or purpose (local code)'],
+                    text => 1 },
+    # PATCH 2026-12-22b: Zahl der noch liegenden fortlaufenden Fäden (0, 1, 2) beim Termin; der Fadenzug ergibt sich
+    # in der Auswertung aus dem ersten Termin mit einem Faden weniger
+    sutures_left => { R => ['LOINC:64839-A', 'Right eye Keratoplasty running sutures in place, number (local code)'],
+                      L => ['LOINC:64840-A', 'Left eye Keratoplasty running sutures in place, number (local code)'],
+                      unit => '{sutures}', mod_unit => '{sutures}' },
+    # PATCH 2026-12-22d: Femto-Schnitt von Hand vervollständigt (nur in Dokumenten mit Femto-Trepanation;
+    # bei GTS/Handtrepan ist das Durchtrennen mit der Schere Routine und wird nicht erfasst)
+    manual_compl => { R => ['LOINC:64841-A', 'Right eye Keratoplasty laser cut completed manually (local code)'],
+                      L => ['LOINC:64842-A', 'Left eye Keratoplasty laser cut completed manually (local code)'],
+                      text => 1 },
+    manual_extent => { R => ['LOINC:64843-A', 'Right eye Keratoplasty extent of manual completion, clock hours (local code)'],
+                       L => ['LOINC:64844-A', 'Left eye Keratoplasty extent of manual completion, clock hours (local code)'],
+                       unit => '{clock_hours}', mod_unit => '{clock_hours}' },
+);
+our $KP_LOCAL_CODE_RE = qr/^LOINC:648(?:2[7-9]|3[0-9]|4[0-4])-A$/;
+# Normierte Textwerte; auch Whitelist für die Anonymisierung
+our $KP_TEXT_LABEL_RE = qr/^(?:Double running cross-stitch suture|Single running suture|Interrupted sutures|Running and interrupted sutures|Excimer laser trephination|Femtosecond laser trephination|Guided trephine system|Vacuum trephine \(Hessburg-Barron\)|Motor trephine|Hand trephine|Eccentric graft|Tectonic graft|Completed with scissors|Tissue bridges released bluntly)$/;
+
+our $KP_CONTEXT_RE = qr/(?:\b(?:keratoplast\w*|p?kp|pkp\w*|dmek|dsaek|dalk|hornhauttransplant\w*)\b|trepan|kreuzstich)/i;
+our $KP_NUM        = qr/(\d{1,2}(?:[.,]\d{1,2})?)/;
+our $KP_MM         = qr/\s*(?:mm|millimeter)\b/i;
+# Zeilen mit diesen Begriffen beschreiben Befunde, nicht die Trepanation
+our $KP_LINE_STOP_RE = qr/\b(?:epithel(?:defekt|erosio|[öo]dem|abrasio)\w*|\w*defekt\w*|infiltrat\w*|ulkus|ulcus|ulzera\w*|narbe\w*|erosio\w*|dehiszenz\w*|riss\w*
+                            |fremdk[öo]rper\w*|l[äa]sion\w*|zyste\w*|abszess\w*|rhexis|kapsulorhexis|descemetorhexis|optik
+                            |iol|hkl|linse\w*|pupill\w*|hornhautdurchmesser|wei[ßs]-?zu-?wei[ßs]|wtw|glask[öo]rper\w*|tumor\w*)\b/xi;
+our $KP_GTS_RE  = qr/\bGTS\b|krumeich|gef[üu]hrt\w*\s+(?:\w+\s+)?trepan\w*|guided\s+trephin\w*/i;
+our $KP_DONOR_W = qr/(?:spender\w*|transplantat\w*|tp\b|hornhautscheibchen|scheibchen|button|graft)/i;
+our $KP_HOST_W  = qr/(?:empf[äa]nger\w*|wirts?\w*|patienten\w*)/i;
+
+our %KP_COUNT_WORD = ('zwei' => 2, 'vier' => 4, 'sechs' => 6, 'acht' => 8, 'zehn' => 10, 'zw[öo]lf' => 12, 'sechzehn' => 16);
+sub _kp_count {
+    my $w = lc(shift // '');
+    return $w + 0 if $w =~ /^\d+$/;
+    for my $k (keys %KP_COUNT_WORD) { return $KP_COUNT_WORD{$k} if $w =~ /^$k$/; }
+    return undef;
+}
+sub _kp_num { my $v = shift; return undef unless defined $v; $v =~ s/,/./; return $v + 0; }
+
+# Datum in der Zeile (Anamnese "Z. n. PKP 8,0/8,1 mm 03/2015"): Tag, Monat oder Jahr
+sub _kp_line_date {
+    my $l = shift // '';
+    if ($l =~ /(?<![\d.])([0-3]?\d)\.\s?([01]?\d)\.\s?(\d{4}|\d{2})(?![\d.])/) {
+        my ($d, $m, $y) = ($1, $2, $3);
+        $y += ($y < 70 ? 2000 : 1900) if $y < 100;
+        return sprintf('%04d-%02d-%02d', $y, $m, $d) if $d >= 1 && $d <= 31 && $m >= 1 && $m <= 12;
+    }
+    return sprintf('%04d-%02d', $2, $1) if $l =~ /(?<![\d.\/])([01]?\d)\/((?:19|20)\d{2})(?![\d])/ && $1 >= 1 && $1 <= 12;
+    return $1 if $l =~ /\b((?:19[89]|20[0-4])\d)\b/;
+    return undef;
+}
+
+# Eindeutige Seite im Keratoplastik-Kontext des Dokuments
+sub _kp_doc_side {
+    my $t = shift // '';
+    my $one = sub { my %h = map { ($_ => 1) } grep { defined } @_; my @k = keys %h; return @k == 1 ? $k[0] : undef; };
+    # 1. Angekreuzte Seite im OP-Formular: "( x ) RA", "(X) LA", "[x] rechts"; "( ) RA" zählt nicht
+    my @box;
+    while ($t =~ /[(\[]\s*[xX\x{2713}\x{2717}]\s*[)\]]\s*($CAT_SIDE_TOK)\b/g) { push @box, _cat_side($1); }
+    my $s1 = $one->(@box);
+    return $s1 if $s1;
+    # 2. Seite neben KP-Begriffen (wie bisher)
+    my %sides;
+    while ($t =~ /$KP_CONTEXT_RE[^\n]{0,60}?\b($CAT_SIDE_TOK)\b/g) { my $s = _cat_side($1); $sides{$s}++ if $s; }
+    while ($t =~ /\b(RA|LA|OD|OS)\b[^\n]{0,40}?$KP_CONTEXT_RE/g)    { my $s = _cat_side($1); $sides{$s}++ if $s; }
+    my @s = keys %sides;
+    return $s[0] if @s == 1;
+    return undef if @s > 1;
+    # 3a. Kopfzeilen mit Code und Seite in Klammern: "T86.83: … des Auges (L)", "5-125.10: … (R)"
+    my @c;
+    while ($t =~ /^[ \t]*(?:[A-Z]\d{2}(?:\.\d{1,2})?|\d-\d{2,3}(?:\.[0-9a-z]+)?)[ \t]*:[^\n]*\([ \t]*([RL])[ \t]*\)[ \t]*$/gm) { push @c, _cat_side($1); }
+    my $s3 = $one->(@c);
+    return $s3 if $s3;
+    # 3b. Diagnosezeile im OP-Kopf ("Diagnose: H18.6: Keratokonus (B) RA") und "am rechten Auge"
+    my @d;
+    while ($t =~ /\bDiagnose\w*\s*:[^\n]{0,160}?(?:\b(RA|LA|OD|OS|rechts|links)\b|\(\s*([RL])\s*\))/gi) { push @d, _cat_side($1 // $2); }
+    while ($t =~ /\b(?:am|des|das)\s+(rechte|linke)n?\s+auge/gi)                       { push @d, _cat_side($1); }
+    return $one->(@d);
+}
+
+# Seite der Keratoplastik-Prozedur im Paket, falls genau eine
+sub _kp_packet_side {
+    my $pp = shift;
+    my %s;
+    my @proc = (@{ ref $pp->{procedures} eq 'ARRAY' ? $pp->{procedures} : [] },
+                map { $_->{procedure} } grep { ref $_ eq 'HASH' && ref $_->{procedure} eq 'HASH' }
+                    @{ ref $pp->{medicalActions} eq 'ARRAY' ? $pp->{medicalActions} : [] });
+    for my $p (grep { ref $_ eq 'HASH' && !to_bool($_->{excluded}) } @proc) {
+        my $code = $p->{code} // {};
+        next unless ($code->{id} // '') =~ /^OPS:5-125/
+                 || ($code->{label} // '') =~ /keratoplast|\bp?kp\b|dmek|dsaek|dalk|hornhauttransplant/i;
+        next if ($code->{label} // '') =~ /re-?bubbl|naht|faden|revision|entfernung|refixation/i;
+        my $site = (($p->{bodySite} // {})->{id}) // '';
+        $s{R}++ if $site eq 'HP:0012834';
+        $s{L}++ if $site eq 'HP:0012835';
+    }
+    my @k = keys %s;
+    return @k == 1 ? $k[0] : undef;
+}
+
+# PATCH 2026-12-22b: Status der fortlaufenden Hornhautfäden je Satzteil.
+# Liefert ([wert, satzteil, zeile, datiert], ...) in der Reihenfolge: Befund mit Anzahl vor Angaben zum Fadenzug.
+# Befund: "zwei fortlaufende Fäden" = 2, "ein fortlaufender Faden" = 1, "fadenfrei" / "alle Fäden entfernt" = 0.
+# Fadenzug: "Entfernung des 1. Fadens" = 1, "des 2./letzten Fadens" = 0; mit Datum im Satzteil gilt dieses.
+# Nicht: Planung ("Fadenzug in 3 Monaten"), lockere Einzelfäden, Bindehaut-, Lid-, Sklera- und Amnionnähte.
+our $KP_SUT_NUM    = qr/(?:zwei|2|beide[n]?|ein|eine[rn]?|1|noch\s+ein\w*|noch\s+zwei|noch\s+2|noch\s+1)/i;
+our $KP_SUT_RUN    = qr/(?:fortlaufend\w*|kreuzstich\w*)\s*(?:10-0\s*)?(?:nylon\s*)?(?:f[äa]den|faden|n[äa]ht\w*)\b/i;
+our $KP_SUT_FUTURE = qr/geplant|vorgesehen|empfehl\w*|empfohlen|sollte[n]?|\bsoll\b|\bkann\b|k[öo]nnte[n]?|demn[äa]chst|\bin\s+(?:\d+|ein\w*|zwei|drei|vier|sechs)\s*(?:wochen|wo\.|monat\w*|mon\.|jahr\w*)|n[äa]chste[nrm]?|terminier\w*|wiedervorstellung|zur\s+faden|vereinbart|bitte\b|\bggf\b|gegebenenfalls|\bdann\b/i;
+our $KP_SUT_OTHER  = qr/bindehaut\w*|konjunktiv\w*|\blid\w*|sklera\w*|trabekul\w*|amnion\w*|\bAMT\b|tunnel\w*|parazentese\w*|kapsel\w*|haut\w*naht|einzel(?:kn[öo]pf|kn[üu]pf)\w*|\bekn\b|einzeln[äa]ht\w*|einzelf[äa]den|einzelfaden|situationsn[äa]ht\w*/i;
+sub _kp_suture_status {
+    my ($seg, %o) = @_;
+    my (@count, @rem);
+    for my $sg (@$seg) {
+        my ($s, $full) = @$sg;
+        next unless $s =~ /f[äa]den|faden|n[äa]ht|kreuzstich/i;
+        next if $s =~ $KP_SUT_FUTURE || $s =~ $KP_SUT_OTHER;
+        # Anamnese/Technik ("Z. n. PKP mit doppelt fortlaufender Kreuzstichnaht") ist kein Befund des Termins
+        my $hist = $s =~ /\b(?:z\.?\s?n\.?|zustand\s+nach|status\s+nach)(?![\w])|\b(?:p?kp|pkp\w*|keratoplast\w*|trepan\w*)\b/i;
+        # Befund mit Anzahl
+        if ($s =~ /\b(zwei|2|beide[n]?|noch\s+zwei|noch\s+2)\s+(?:[\w-]+\s+){0,2}?$KP_SUT_RUN/i
+            || $s =~ /\bdoppelt[- ]?fortlaufend\w*\s*(?:10-0\s*)?(?:nylon\s*)?(?:f[äa]den|faden|n[äa]ht\w*)\b/i
+            || $s =~ /\bkreuzstich\w*\b[^.;]{0,40}?\b(?:in\s+situ|intakt|fest|reizfrei|regelrecht|vorhanden|liegt|liegen|straff|gespannt)\b/i) {
+            push @count, [2, $s, $full, 0] unless $hist || $s =~ /entfern|gezogen|\bzug\b/i;
+            next;
+        }
+        # ohne Anzahl: "Fäden fest" (Mehrzahl = beide fortlaufenden Fäden), "Faden fest" (einer)
+        if ($s =~ /\b(?:f[äÄ]den|faeden)\s+(?:\w+\s+)?(?:fest|in\s+situ|intakt|reizfrei|regelrecht|straff|gespannt|vorhanden)\b/i) {
+            push @count, [2, $s, $full, 0] unless $hist || $s =~ /entfern|gezogen|\bzug\b|locker|einzel/i;
+            next;
+        }
+        if ($s =~ /\bfaden\s+(?:\w+\s+)?(?:fest|in\s+situ|intakt|reizfrei|regelrecht|straff|gespannt|vorhanden)\b/i) {
+            push @count, [1, $s, $full, 0] unless $hist || $s =~ /entfern|gezogen|\bzug\b|locker|einzel/i;
+            next;
+        }
+        if ($s =~ /\b(?:ein|eine[rn]?|1|noch\s+ein\w*|noch\s+1)\s+(?:[\w-]+\s+){0,2}?fortlaufend\w*\s*(?:10-0\s*)?(?:nylon\s*)?(?:faden|naht)\b/i
+            || $s =~ /\b(?:einfach|einzeln)[- ]?fortlaufend\w*\s*(?:10-0\s*)?(?:nylon\s*)?(?:faden|naht)\b[^.;]{0,30}?\b(?:in\s+situ|intakt|fest|reizfrei|regelrecht|vorhanden|liegt)\b/i) {
+            push @count, [1, $s, $full, 0] unless $hist || $s =~ /entfern|gezogen|\bzug\b/i;
+            next;
+        }
+        next if $s =~ /locker\w*|gelockert\w*|lose\b|gerissen\w*|aufgegangen/i;
+        # Fadenfreiheit
+        if ($s =~ /\bfadenfrei\b|\b(?:ohne|keine)\s+(?:hornhaut)?f[äa]den(?:\s+mehr)?\b|\bkeine\s+(?:fortlaufende[nr]?\s+)?n[äa]hte?\s+mehr\b|\b(?:alle|s[äa]mtliche|beide|restliche[nr]?)\s+(?:fortlaufende[nr]?\s+)?(?:hornhaut)?f[äa]den\s+(?:\w+\s+){0,2}?(?:entfernt|gezogen)/i) {
+            push @count, [0, $s, $full, 0];
+            next;
+        }
+        # Fadenzug mit Angabe, welcher Faden
+        if ($s =~ /\b(?:entfern\w*|zug|gezogen)\b[^.;]{0,30}?\b(?:des\s+|der\s+)?(?:1\.|ersten|äußeren|aeusseren|einen)\s+(?:fortlaufend\w*\s+)?(?:fadens|faden|naht)\b/i
+            || $s =~ /\b(?:1\.|erste[nr]?|äußere[nr]?)\s+(?:fortlaufend\w*\s+)?(?:faden|naht)\s+(?:\w+\s+){0,2}?(?:entfernt|gezogen)\b/i) {
+            push @rem, [1, $s, $full, 1];
+            next;
+        }
+        if ($s =~ /\b(?:entfern\w*|zug|gezogen)\b[^.;]{0,30}?\b(?:des\s+|der\s+)?(?:2\.|zweiten|letzten|inneren|restlichen|verbliebenen)\s+(?:fortlaufend\w*\s+)?(?:fadens|faden|naht|f[äa]den)\b/i
+            || $s =~ /\b(?:2\.|zweite[nr]?|letzte[nr]?|innere[nr]?|restliche[nr]?|verbliebene[nr]?)\s+(?:fortlaufend\w*\s+)?(?:faden|naht|f[äa]den)\s+(?:\w+\s+){0,2}?(?:entfernt|gezogen)\b/i
+            || $s =~ /\b(?:z\.?\s*n\.?\s*)?(?:komplette[rn]?\s+|vollst[äa]ndige[rn]?\s+)(?:hornhaut)?(?:faden|f[äa]den|naht)(?:entfernung|zug)\b/i) {
+            push @rem, [0, $s, $full, 1];
+            next;
+        }
+    }
+    return (@count, @rem);
+}
+
+# Liefert ({ kind, value | label, side, date, raw }, ...)
+# %o: op_report (1/0), op_day, ref_date, fallback_side
+sub extract_keratoplasty_parameters {
+    my ($text, %o) = @_;
+    return () unless defined $text && length $text;
+    my $t = _cat_normalize($text);
+    return () unless $t =~ $KP_CONTEXT_RE;
+    # Amnionmembran-Transplantation ("mit Keratoplastikhandtrepan 9x9,9 mm Durchmesser") ist keine Keratoplastik:
+    # ohne eigenen KP-Eingriff im Dokument nichts extrahieren, sonst Amnion-Zeilen überspringen (unten)
+    my $amnion = $t =~ /amnion\w*|\bAMT\b|\(AM\b/i;
+    return () if $amnion && $t !~ /\b(?:p?kp|pkp\w*|perforierende\w*|limbo-?\w*|keratoplastik(?!hand)\w*|keratoplasty|trepanation\s+perforierend)\b/i;
+    my ($doc_side, $doc_done, $cur_full);
+    my $side_of = sub {
+        my $line = shift;
+        my $s = _cat_line_side($line) // (defined $cur_full ? _cat_line_side($cur_full) : undef);
+        return $s if $s;
+        unless ($doc_done++) { $doc_side = ($o{op_report} ? op_report_side($t) : undef) // _kp_doc_side($t); }
+        return $doc_side // $o{fallback_side};
+    };
+    my $date_of = sub {
+        my $line = shift;
+        return $o{op_day} if $o{op_report} && $o{op_day};
+        return _kp_line_date($line) // $o{ref_date};
+    };
+    my (@out, %first);
+    my $push = sub {
+        my ($kind, $line, %v) = @_;
+        my $side = $side_of->($line);
+        my $key  = $kind . '|' . ($side // '-');
+        return if $first{$key}++;
+        push @out, { kind => $kind, side => $side, date => $date_of->($line), %v };
+    };
+    my $ok_mm = sub { my $v = shift; return defined $v && $v >= 4 && $v <= 10.5; };
+
+    my @lines = split /\r?\n/, $t;
+    my $all = join("\n", @lines);
+    # Satz-/Kommateile getrennt prüfen, damit ein Stoppwort ("Pupillenverengung", "Parazentese")
+    # nicht die ganze Zeile mit der Trepanation verwirft; "7,5 mm" bleibt zusammen (kein Leerzeichen nach dem Komma)
+    my $perf_doc = $t =~ /trepanation\s+perforierend|\bp?kp\b|\bpkp\w*|perforierende\w*\s+keratoplast\w*|limbo-?\w*/i
+                && $t !~ /\b(?:dmek|dsaek|dsek|pdek|dalk)\b/i;
+    my @mark;
+    my $doc_gts = $t =~ $KP_GTS_RE;
+    my @seg = map { my $f = $_; map { [$_, $f] } split /(?<=[.;,])\s+(?=\S)/, $f } @lines;
+    for my $sg (@seg) {
+        my ($line, $full) = @$sg;
+        $cur_full = $full;
+        # Markierung der Hornhaut = Trepangröße, nur in perforierenden KP (nicht DMEK: dort markiert sie die Rhexis);
+        # gilt nur, wenn keine Trepanation mit Durchmesser im Dokument steht (Auswertung nach der Schleife)
+        if ($perf_doc && !@mark && $line =~ /\bmarkier\w*\s+(?:der\s+)?(?:hornhaut|kornea|cornea)\s+mit\s+(?:einem\s+)?(?:durchmesser\s+(?:von\s+)?)?$KP_NUM$KP_MM/i) {
+            my $v = _kp_num($1);
+            @mark = ($v, $line, $&) if $ok_mm->($v);
+        }
+        my $kp_line = $full =~ $KP_CONTEXT_RE || $full =~ /\btrepan|\btransplantat|spender/i;
+        next unless $kp_line;
+        next if $line =~ $KP_LINE_STOP_RE;
+        next if $amnion && $line =~ /amnion|\bAM\b|\bAMT\b/i;
+        # 1. Paar "PKP 7,5/7,6 mm", "Excimer-PKP 8,0/8,1", "Keratoplastik Ø 8,0/8,25 mm"
+        my $pair;
+        # Beide Zahlen ganz (keine Ziffer danach); Dezimalstelle in beiden oder "mm" am Ende,
+        # damit Monatsangaben wie "PKP 8/89" nicht als 8,0/9,0 mm gelesen werden.
+        # Auch "Excimerlaser-Trepanation 8,0/8,1 mm" und Femto-Profile "Tophat Profil 8,0/9,0mm".
+        if ($line =~ /\b(?:\w+[- ])?(?:p?kp|pkp|keratoplastik|keratoplasty|trepan\w*|profil)\b[^\n\d\/]{0,30}?$KP_NUM(?![.,]?\d)\s*(?:mm)?\s*\/\s*$KP_NUM(?![.,]?\d)($KP_MM)?/i) {
+            my ($a, $b, $unit, $raw) = (_kp_num($1), _kp_num($2), $3, $&);
+            my $dec = $raw =~ /\d[.,]\d[^\/]*\/\s*\d+[.,]\d/;
+            # Femto-Schnittprofil (Tophat, Mushroom, Zickzack): vorderer/hinterer Durchmesser, Spender und
+            # Empfänger mit demselben Profil geschnitten -> beide = vorderer (erster) Wert, an dem die Nähte liegen
+            my $profile = $raw =~ /profil|top-?hat|mushroom|pilz|zick|zig-?zag|tannenbaum/i
+                       || ($line =~ /femto/i && $line =~ /top-?hat|mushroom|pilz|zick-?zack|zig-?zag|tannenbaum|profil/i);
+            if (($dec || $unit) && $ok_mm->($a) && $ok_mm->($b) && abs($a - $b) <= ($profile ? 2 : 1)) {
+                my ($h, $d) = $profile ? ($a, $a) : $a <= $b ? ($a, $b) : ($b, $a);
+                $push->('host_diam',  $line, value => $h, raw => $&);
+                $push->('donor_diam', $line, value => $d, raw => $&);
+                $pair = 1;
+            }
+        }
+        # 2. Spender: "Auflegen des 8,25mm Transplantates", "Transplantat 8,1 mm", "Spendertrepanation 8,25 mm"
+        my $donor_hit;
+        if (!$pair && ($line =~ /$KP_NUM$KP_MM\s*(?:gro(?:ß|ss)e[nsm]?\s+|messende[nsm]?\s+)?$KP_DONOR_W/i
+            || $line =~ /$KP_DONOR_W[- ]?(?:trepan\w*|durchmesser|gr[öo](?:ß|ss)e|scheibchen)?\s*(?:mit|von|:|=|\()?\s*(?:einem\s+)?(?:durchmesser\s+(?:von\s+)?)?$KP_NUM$KP_MM/i)) {
+            my $v = _kp_num($1);
+            if ($ok_mm->($v)) { $push->('donor_diam', $line, value => $v, raw => $&); $donor_hit = 1; }
+        }
+        # 3. Empfänger: "8,0mm Trepanation perforierend", "Empfängertrepanation 8,0 mm", "Trepanation mit 7,5 mm"
+        my $line_host = $line;
+        $line_host =~ s/$KP_DONOR_W[- ]?trepan\w*[^\n]{0,20}?$KP_NUM$KP_MM//gi;        # Spendertrepanation herausnehmen
+        $line_host =~ s/$KP_NUM$KP_MM\s*(?:gro(?:ß|ss)e[nsm]?\s+)?$KP_DONOR_W//gi;
+        if (!$pair && ($line_host =~ /$KP_NUM$KP_MM\s*(?:[\w-]{0,20}[- ])?(?:$KP_HOST_W[- ]?)?trepan\w*/i
+            || $line_host =~ /$KP_HOST_W[- ]?(?:trepan\w*|hornhaut|[öo]ffnung|bett)?\s*(?:mit|von|:|=|\()?\s*$KP_NUM$KP_MM/i
+            || $line_host =~ /\btrepan\w*\s*(?:der\s+$KP_HOST_W\s*)?(?:mit|von|auf|:|=|\()?\s*(?:einem\s+|dem\s+)?(?:[\w-]*trepan\w*\s+)?(?:durchmesser\s+(?:von\s+)?)?$KP_NUM$KP_MM/i
+            || $line_host =~ /\b(?:hand|gts|krumeich)[- ]?trepan\w*\s*(?:mit|von|:|\()?\s*$KP_NUM$KP_MM/i
+            || $line_host =~ /\b(?:p?kp|pkp|keratoplastik)\b\s*(?:mit\s+(?:dem\s+|der\s+)?[\w-]+\s+)?(?:\(\s*)?$KP_NUM$KP_MM/i)) {
+            my $v = _kp_num($1);
+            $push->('host_diam', $line, value => $v, raw => $&) if $ok_mm->($v);
+        }
+        # 4. Situationsnähte: "Fixierung mit vier 10-0 Nylon Nähten", "8 Situationsnähte"
+        if ($line =~ /\b(?:fixierung|fixiert|situationsn[äa]ht\w*|kardinaln[äa]ht\w*|haltn[äa]ht\w*|vorgelegt\w*)\b[^\n]{0,40}?\b(\d{1,2}|zwei|vier|sechs|acht|zehn|zw[öo]lf|sechzehn)\b\s*(?:x\s*)?(?:10-0\s*)?(?:nylon\s*)?(?:einzel\w*\s*)?n[äa]ht/i
+            || $line =~ /\b(\d{1,2}|zwei|vier|sechs|acht)\b\s*(?:10-0\s*)?(?:nylon\s*)?(?:situations|kardinal)n[äa]ht/i) {
+            my $n = _kp_count($1);
+            $push->('cardinal', $line, value => $n, raw => $&) if defined $n && $n >= 2 && $n <= 16;
+        }
+        # 5. Trepanationsverfahren
+        if ($line =~ /trepan|\b(?:p?kp|pkp\w*|keratoplastik)\b/i) {
+            my $m = $line =~ /excimer/i                      ? 'Excimer laser trephination'
+                  : $line =~ /femto/i                        ? 'Femtosecond laser trephination'
+                  : $line =~ $KP_GTS_RE                      ? 'Guided trephine system'
+                  : $line =~ /barron|hessburg|vakuum[- ]?trepan|vacuum\s+trephin/i      ? 'Vacuum trephine (Hessburg-Barron)'
+                  : $line =~ /motor[- ]?trepan/i            ? 'Motor trephine'
+                  # "Handtrepan" nur dann als Handtrepan, wenn das Dokument kein GTS nennt (Vorlagentext
+                  # "PKP mit Handtrepan" steht oft neben der GTS-Trepanation; echter Handtrepan selten und eigens dokumentiert)
+                  : $line =~ /hand[- ]?trepan/i             ? ($doc_gts ? 'Guided trephine system' : 'Hand trephine')
+                  : undef;
+            $push->('trephine', $line, label => $m, raw => $line) if $m;
+        }
+    }
+    if (@mark) {
+        $cur_full = $mark[1];
+        my $side = $side_of->($mark[1]);
+        $push->('host_diam', $mark[1], value => $mark[0], raw => $mark[2]) unless $first{ 'host_diam|' . ($side // '-') };
+    }
+    # 5b. Lage/Art: exzentrisches oder tektonisches Transplantat (à chaud, Perforation, Ulkus im Trepanationsareal)
+    for my $line (@lines) {
+        next unless $line =~ /trepan|transplantat|\bp?kp\b|keratoplast/i;
+        next if $amnion && $line =~ /amnion|\bAM\b|\bAMT\b/i;
+        my $pos = $line =~ /exzentr\w*|eccentric|\b(?:temp(?:oral)?|nas(?:al)?)\.?\s+(?:unten|oben)\b|\b(?:unten|oben)\s+(?:temp(?:oral)?|nas(?:al)?)\b|im\s+[\w-]*[- ]?areal|parazentral|peripher\w*\s+(?:trepan|transplantat|keratoplast)|patch|mini[- ]?(?:keratoplast|pkp|transplantat)/i
+                ? 'Eccentric graft'
+                : $line =~ /[àa]\s*chaud|tektonisch\w*|tectonic|notfall[- ]?(?:keratoplast|pkp)|descemetozele
+                            |(?:hornhaut|ulkus|ulcus|cornea)[- ]?perforation|perforation\s+(?:der\s+|des\s+)?(?:hornhaut|kornea|cornea|ulkus|ulcus|transplantat)
+                            |perforiert\w*\s+(?:ulkus|ulcus|hornhaut|transplantat)|\bbei\s+(?:drohender\s+)?perforation/xi
+                ? 'Tectonic graft' : undef;
+        if ($pos) { $push->('position', $line, label => $pos, raw => $line); last; }
+    }
+    # 6. Nahttechnik (dokumentweit; vorgelegte Einzelnähte sind keine Nahttechnik)
+    my ($tech, $tline);
+    for my $line (@lines) {
+        next unless $line =~ /n[äa]ht|kreuzstich|fortlaufend|suture|ekn\b/i;
+        next if $amnion && $line =~ /amnion|\bAM\b|\bAMT\b/i;
+        my $dbl = $line =~ /kreuzstich|hoffmann|double\s+running|doppelt[- ]?fortlaufend|\b(?:2|zwei)\s+(?:\w+\s+)?fortlaufend/i;
+        my $sgl = !$dbl && $line =~ /\b(?:eine|einer|einfach\w*|1)\s+(?:10-0\s+)?(?:nylon\s+)?fortlaufend|fortlaufende[nr]?\s+(?:10-0\s+)?(?:nylon\s*)?naht\b|single\s+running/i;
+        my $int = $line =~ /einzel(?:kn[öo]pf|kn[üu]pf)\w*|\beinzeln[äa]ht|\bekn\b|interrupted/i
+               && $line !~ /vorgelegt|situation|kardinal|halte|entfern|gezogen|zus[äa]tzlich\w*\s+einzel/i
+               && $line !~ /parazentese|tunnel|inzision|zugang|sklera|bindehaut|konjunktiv|\blid|katarakt|phako|dmek|dsaek|iridektom|haut\b/i;
+        my $add = $line =~ /zus[äa]tzlich\w*\s+(?:\d+\s+)?einzel/i;
+        my $now = $dbl ? 'Double running cross-stitch suture' : $sgl ? 'Single running suture' : $int ? 'Interrupted sutures' : undef;
+        if ($now) {
+            if (!$tech) { ($tech, $tline) = ($now, $line); }
+            elsif ($tech ne $now && $tech !~ /^Double/ && $now !~ /^Double/) { $tech = 'Running and interrupted sutures'; }
+        }
+        $tech = 'Running and interrupted sutures' if $add && $tech && $tech =~ /running/i && $tech !~ /^Double/;
+    }
+    $push->('suture', $tline, label => $tech, raw => $tline) if $tech;
+    # 7. Noch liegende fortlaufende Fäden (Befund beim Termin) bzw. Fadenzug
+    # eigene Satzteile: nicht nach Abkürzungen wie "Z. n." oder "1. Faden" trennen
+    my @sseg = map { my $f = $_; map { [$_, $f] } split /(?<=[;,])\s+|(?<=[a-zäöüß]{3}\.)\s+(?=[A-ZÄÖÜ])/, $f } @lines;
+    for my $c (_kp_suture_status(\@sseg, op_report => $o{op_report})) {
+        my ($val, $seg, $full, $dated) = @$c;
+        $cur_full = $full;
+        my $side = $side_of->($seg);
+        my $key  = 'sutures_left|' . ($side // '-');
+        next if $first{$key}++;
+        my $date = $o{op_report} && $o{op_day} ? $o{op_day} : ($dated ? (_kp_line_date($seg) // $o{ref_date}) : $o{ref_date});
+        push @out, { kind => 'sutures_left', side => $side, date => $date, value => $val, raw => $seg };
+    }
+    # PATCH 2026-12-22c: Kontrollbrief beschreibt das Transplantat, erwähnt aber keine Fäden -> 0 Fäden
+    if (!$o{op_report} && $t !~ /f[äÄ]den|faeden|faden|n[äa]ht|kreuzstich|\bekn\b|einzelkn/i) {
+        for my $sg (@sseg) {
+            my ($s, $full) = @$sg;
+            next unless $s =~ /\btransplantat\w*\b[^.;]{0,60}?\b(?:klar\w*|eingeheilt|anliegend|reizfrei|kompakt|regelrecht|zentriert|tr[üu]b\w*|[öo]dem\w*|eingetr[üu]bt|transparent)/i;
+            next if $s =~ /\b(?:z\.?\s?n\.?|zustand\s+nach|status\s+nach)(?![\w])|\b(?:p?kp|pkp\w*|keratoplast\w*|trepan\w*)\b/i;
+            next if $s =~ $KP_SUT_FUTURE;
+            $cur_full = $full;
+            my $side = $side_of->($s);
+            next if $first{'sutures_left|' . ($side // '-')}++;
+            push @out, { kind => 'sutures_left', side => $side, date => $o{ref_date}, value => 0, raw => "$s (keine Fäden erwähnt)" };
+        }
+    }
+    # 8. PATCH 2026-12-22d: Femto-Schnitt von Hand vervollständigt (Schere bzw. stumpf gelöste Gewebebrücken)
+    # nur, wenn die Trepanation dieses Dokuments eine Femto-Trepanation ist (nicht bei Re-KP mit GTS nach früherer Femto-KP)
+    if ((grep { $_->{kind} eq 'trephine' && ($_->{label} // '') =~ /^Femto/ } @out) && !$doc_gts) {
+        for my $sg (@sseg) {
+            my ($s, $full) = @$sg;
+            my ($lab, $ext) = _kp_manual_completion($s, $full);
+            next unless $lab;
+            $cur_full = $full;
+            $push->('manual_compl', $s, label => $lab, raw => $s);
+            $push->('manual_extent', $s, value => $ext, raw => $s) if defined $ext;
+        }
+    }
+    return @out;
+}
+
+# Schnitt des Femtolasers von Hand vervollständigt? Liefert (Label, Ausdehnung in Uhrzeiten | undef) oder ().
+our $KP_MAN_CONTEXT = qr/trepan\w*|schnitt\w*|br[üu]cke\w*|gewebebr\w*|hornhaut|transplantat\w*|laser\w*|femto\w*|komplett\w*|vervollst\w*|\bwirt\w*|empf[äa]nger\w*|spender\w*|scheibchen|inzision\w*|durchtrenn\w*/i;
+sub _kp_manual_completion {
+    my ($s, $full) = @_;
+    return () if $s =~ /geplant|vorgesehen|empfehl\w*|empfohlen|sollte[n]?|\bsoll\b|\bggf\b|gegebenenfalls|bitte\b/i;
+    return () if $s =~ /iridektom\w*|iris\w*|bindehaut\w*|konjunktiv\w*|amnion\w*|\bAMT\b|f[äa]den\b|faden\w*|naht\b|n[äa]hte\w*|kapsel\w*|glask[öo]rper\w*|vitrektom\w*|synechi\w*|\blid\w*/i;
+    return () unless $s =~ $KP_MAN_CONTEXT;
+    my $lab;
+    if ($s =~ /schere\w*|scheren\w*|nachgeschnitten|nachschneid\w*|nachgeschn\w*/i
+        && $s =~ /komplett\w*|vervollst\w*|durchtrenn\w*|nachgeschn\w*|nachschneid\w*|geschnitten|er[öo]ffn\w*|gel[öo]st|trepan\w*|br[üu]cke\w*|ausgeschnitten|zu\s+ende/i) {
+        $lab = 'Completed with scissors';
+    } elsif ($s =~ /stumpf\w*|spatel\w*|sinskey|h[äa]kchen|haken\b/i && $s =~ /br[üu]cke\w*/i) {
+        # stumpfes Eröffnen der Laserschnittkante ist Routine; erfasst werden nur gelöste Gewebebrücken
+        $lab = 'Tissue bridges released bluntly';
+    }
+    return () unless $lab;
+    return () if $s =~ /\b(?:keine|ohne)\b[^.;]{0,25}?(?:schere|nachschn|nachgeschn|manuell|komplettierung|vervollst|br[üu]cke)/i
+              || $s =~ /\bnicht\s+(?:mit\s+der\s+(?:hornhaut)?schere|nachgeschnitten|erforderlich|notwendig|n[öo]tig)|\bmusste\w*\s+(?:\w+\s+){0,3}?nicht\b/i;
+    my %w = (eine => 1, einer => 1, zwei => 2, drei => 3, vier => 4, 'fünf' => 5, fuenf => 5, sechs => 6, halbe => 0.5, halben => 0.5);
+    my $ext;
+    for my $x (grep { defined } ($s, $full)) {
+    last if defined $ext;
+    if ($x =~ /\b(\d{1,2}(?:[.,]5)?|eine[r]?|zwei|drei|vier|f(?:ü|ue)nf|sechs|halbe[n]?)\s*uhrzeit\w*/i) {
+        my $v = lc $1; $v =~ tr/,/./;
+        $ext = $v =~ /^[\d.]+$/ ? $v + 0 : $w{$v};
+    } elsif ($x =~ /\b(?:von|zwischen)\s+(\d{1,2})(?:[.:]\d{2})?\s*(?:uhr\s+)?(?:bis|und|-|–)\s*(\d{1,2})(?:[.:]\d{2})?\s*uhr\b/i
+             || $x =~ /\b(\d{1,2})\s*(?:-|–|bis)\s*(\d{1,2})\s*uhr\b/i) {
+        my ($a, $b) = ($1, $2);
+        if ($a >= 1 && $a <= 12 && $b >= 1 && $b <= 12) { my $d = ($b - $a) % 12; $ext = $d || 12; }
+    } elsif ($x =~ /\b(\d{2,3})\s*(?:°|grad)/i && $1 >= 10 && $1 <= 360) {
+        $ext = $1 / 30;
+    } elsif ($x =~ /zirkul[äa]r|\b360\s*°|rundherum|komplett\s+von\s+hand/i) {
+        $ext = 12;
+    }
+    }
+    $ext = undef if defined $ext && ($ext < 0.25 || $ext > 12);
+    return ($lab, $ext);
+}
+
+# $stats (optional): zählt no_side/implausible, statt je Wert zu warnen; der Aufrufer meldet einmal je Dokument.
+sub build_keratoplasty_measurements {
+    my ($params, $stats) = @_;
+    my @m;
+    $stats //= {};
+    for my $p (@{ $params // [] }) {
+        my $def = $KP_OP_LOINC{ $p->{kind} } or next;
+        unless ($p->{side} && $def->{ $p->{side} }) { $stats->{no_side}++; next; }
+        my ($id, $label) = @{ $def->{ $p->{side} } };
+        my $side_obj = $p->{side} eq 'L' ? { id => 'HP:0012835', label => 'Left' } : { id => 'HP:0012834', label => 'Right' };
+        my $node;
+        if ($def->{text}) {
+            next unless defined $p->{label} && $p->{label} =~ $KP_TEXT_LABEL_RE;
+            $node = { assay => { id => $id, label => $label },
+                      value => { ontologyClass => { id => 'NCIT:C25250', label => $p->{label} } },
+                      modifiers => [ { id => 'LP7753-9', label => "Keratoplasty: $p->{label}" }, $side_obj ] };
+        } else {
+            my $q = { comparator => '=', value => $p->{value}, unit => $def->{unit} };
+            unless (loinc_value_plausible($id, $q)) { $stats->{implausible}++; next; }
+            $node = { assay => { id => $id, label => $label },
+                      value => { quantity => { comparator => '=', value => $p->{value}, unit => { label => $def->{unit} } } },
+                      modifiers => [ { id => 'LP7753-9', label => "Measurement: = $p->{value} $def->{mod_unit}" }, $side_obj ] };
+        }
+        $node->{timeOfCollection} = { timestamp => $p->{date} } if $p->{date};
+        push @m, $node;
+    }
+    return @m;
+}
+
+# Nachtrag in ein bestehendes Paket. Pakete mit lokalen KP-Codes bleiben unverändert,
+# außer mit $force (dann werden diese Codes ersetzt). Liefert (n_neu, \@neu, geändert).
+sub keratoplasty_backfill_packet {
+    my ($pp, $text, $ref_date, $doc_source, $force, $side_hint, $stats) = @_;
+    return (0, []) unless ref $pp eq 'HASH' && defined $text && length $text;
+    my $ms = ref $pp->{measurements} eq 'ARRAY' ? $pp->{measurements} : [];
+    my $has = grep { ref $_ eq 'HASH' && ((($_->{assay} // {})->{id}) // '') =~ $KP_LOCAL_CODE_RE } @$ms;
+    return (0, []) if $has && !$force;
+    my $op = is_op_report($text, $doc_source);
+    my @m = build_keratoplasty_measurements([ extract_keratoplasty_parameters($text,
+                op_report => $op, op_day => ($op ? normalize_reference_day($ref_date) : undef),
+                ref_date => normalize_reference_day($ref_date) // $ref_date,
+                fallback_side => _kp_packet_side($pp) // $side_hint) ], $stats);
+    return (0, [], 0) unless @m || $has;
+    my @keep = grep { !(ref $_ eq 'HASH' && ((($_->{assay} // {})->{id}) // '') =~ $KP_LOCAL_CODE_RE) } @$ms;
+    $pp->{measurements} = [ @keep, @m ];
+    return (scalar @m, \@m, 1);
+}
+
+# =========================================================================
 # PATCH 2026-10-23: ENDOTAMPONADE (Silikonöl / Gas / Luft)
 # LOINC kennt keine Tamponade-Codes; OPS 5-158.x1..x5 unterscheidet nur
 # Luft / andere Gase / Silikonöl, ohne Gasart, Konzentration und Viskosität,
@@ -1464,13 +1955,13 @@ sub build_endotamponade_measurements {
 # ("Endothelzelldichte >2001 Z/qmm" darf weder Datum noch Jahr 2001 werden)
 # =========================================================================
 our $MEASUREMENT_UNIT_REGEX = qr{
-    (?:Z(?:ellen)?|cells?)\s*(?:/|pro)\s*(?:q?mm²?|mm\^?2|quadratmillimeter)
-  | /\s*(?:q?mm²?|mm\^?2|µl|ul|dl|ml|min)\b
+    (?:Z(?:ellen)?|cells?)\s*(?:/|pro)\s*(?:q?mm²?|mm\^?2|quadratmillimeter|qm\b)   # PATCH 2026-12-01: Z/qm
+  | /\s*(?:q?mm²?|mm\^?2|qm|µl|ul|dl|ml|min)\b
   | mm\s*hg\b | torr\b | µm | μm | um\b(?!\s+\p{Ll}) | mm[²³23]?\b | cm\b | dpt\b | dptr\b
   | % | mg\b | µg\b | ug\b | ng\b | pg\b | g/l\b | mmol | µmol | umol | nmol | u/l\b
   | tsd\b | mio\b | fl\b | sek\b | db\b
 }xi;
-our $MEASUREMENT_KEY_REGEX = qr/\b(?:endothel\w*|ecd|ezd|zelldichte|zellzahl|pachymetrie|cct|hornhautdicke|rnfl)\b/i;
+our $MEASUREMENT_KEY_REGEX = qr/\b(?:endothel\w*|ecd|ezd|ezz|zelldichte|zellzahl|pachymetrie|cct|hornhautdicke|rnfl)\b/i;
 
 sub mask_measurement_numbers {
     my ($t) = @_;
@@ -1479,6 +1970,428 @@ sub mask_measurement_numbers {
     $t =~ s{(?<![\d.,/])\b\d+(?:[.,]\d+)?\s*(?=$MEASUREMENT_UNIT_REGEX)}{ }g;       # "2050 Zellen/mm²", "520 µm"
     $t =~ s{$MEASUREMENT_KEY_REGEX\s*[:=]?\s*(?:ca\.?\s*)?\d+(?:[.,]\d+)?}{ }g;     # "ECD 2050", "Pachymetrie 2010"
     return $t;
+}
+
+# =========================================================================
+# PATCH 2026-12-01: ENDOTHELZELLDICHTE (EZD / EZZ / ECD) robust erkennen
+# Schreibweisen aus den Briefen: "EZD 987 Zellen / mm2", "EZZ 1234 Z/qm",
+# "Endothel: 2100 Z/qmm", "EZD RA 2400 LA 2600", "EZD 2400/2600 Z/mm²",
+# "EZD: R 2.345, L 2.567", "10/23: 699 Zellen/mm²", "Spekularmikroskopie RA:"
+# (Wert in der Folgezeile), HTML-/Markdown-Tabellenzeilen aus MinerU.
+# extract_ecd_values() liefert alle Werte eines Textes mit Seite und Datum;
+# genutzt vom Parser (Item-Ebene), vom Dokument-Netz in der Pipeline und vom
+# Nachtrag ecd_backfill_task. Spenderangaben (Hornhautbank) zählen nicht.
+# =========================================================================
+our $ECD_KEY_RE = qr{
+    \b(?: endothel(?!iale?[nrms]?\b)(?![- ]?\w*(?:dystroph|keratopl|plastik|dekompens|insuff|schaden|sch[äa]d|versag|absto|rejekt|reaktion|beschl|ödem|oedem|transpl))\w*
+        | ezd | ezz | ecd | e\.?\s?z\.?\s?d\.? | zelldichte | endothelzellzahl
+        | ez[- ]?dichte | (?:endothelial\s+)?cell\s+density | spekular\w* | specular\w* )
+}xi;
+# "Z/qm" ist in der Praxis immer Z/qmm gemeint
+our $ECD_UNIT_RE = qr{
+    (?: (?: zellen | zell\.? | ze\.? | z\.? | cells? | c )
+        \s* (?: / | pro | je | per ) \s*
+        (?: q(?:uadrat)?\.?\s*-?\s*mm | quadratmillimeter | mm\s*\^?\s*[2²3³] | sq\.?\s*mm | qm | mm\b )
+      | / \s* (?: q\.?\s*mm | mm\s*\^?\s*[2²] )            # "1123/mm2" ohne "Z"
+    )
+    (?! [\p{L}\d] )
+}xi;
+# Messmethode: digitaler und manueller Wert gehören zum selben Auge
+our $ECD_METHOD_RE = qr{\b(?:digital\w*|manuell\w*|manual\w*|automat\w*|numerisch\w*|zentral\w*|exzentrisch\w*|peripher\w*|center|zentrum)\b}i;
+# andere Messgrößen beenden den Wertebereich eines EZD-Schlüssels
+our $ECD_STOP_RE = qr{
+    \b(?: visus | sc | cc | tensio | iod | iop | tmax | pachy\w* | cct | hornhautdicke | dicke
+        | sph | cyl | zyl | achse | dpt | dptr | k1 | k2 | kmax | bmo | rnfl | gcl | hertel | oct
+        | refrakt\w* | skia\w* | biometrie | al | vk-?tiefe | acd )\b
+  | (?: µm | μm | \bum\b | mm\s*hg )
+}xi;
+our $ECD_DONOR_RE  = qr{\b(?:spender\w*|donor\w*|hornhautbank|gewebebank|lions|kultur\w*|organkultur\w*)\b|laut\s+hhb|\btransplantat\w*\s*:|\bgraft\s*:}i;
+our $ECD_DELTA_RE  = qr{(?:verlust\w*|abnahme|reduktion|r[üu]ckgang|differenz|delta|Δ|minus|zielwert|mindestens|mind\.|grenzwert|norm\w*)\s*\S*\s*$}i;
+# Angaben zum Transplantat in Klammern ("Keratoplastik (18.10.2022, 4/6 Mismatches, 2117 Zellen/mm²)")
+our $ECD_GRAFT_RE  = qr{\b(?:mismatch\w*|hla\w*|transplantat\w*|keratoplast\w*|dmek|dsaek|dalk|pkp|graft|narkose|allgemeinnarkose|lokalan[äa]sthesie)\b}i;
+our $ECD_PRIOR_RE  = qr{\b(?:vorbefund\w*|vorwert\w*|voruntersuchung\w*|vorher|zuvor|zuletzt|pr[äa]\s*-?\s*op\w*|vor\s+(?:der\s+)?op\w*|alt|damals|initial|ausgangs\w*)\b}i;
+our $ECD_SIDE_R_RE = qr{(?:\b(?:RA|OD|rechts|rechte[snm]?|re\.?|right)\b|\bR\b\.?\s*:?|\(R\))}i;
+our $ECD_SIDE_L_RE = qr{(?:\b(?:LA|OS|links|linke[snm]?|li\.?|left)\b|\bL\b\.?\s*:?|\(L\))}i;
+our %ECD_LOINC = (
+    R => ['LOINC:100076-9', 'Right cornea Endothelial cells counted'],
+    L => ['LOINC:100077-7', 'Left cornea Endothelial cells counted'],
+);
+
+# letzte Seitenangabe in einem Textstück ('R', 'L' oder undef)
+sub _ecd_last_side {
+    my ($s) = @_;
+    return undef unless defined $s && length $s;
+    my ($side, $pos) = (undef, -1);
+    while ($s =~ /($ECD_SIDE_R_RE)|($ECD_SIDE_L_RE)/g) {
+        ($side, $pos) = (defined $1 ? 'R' : 'L', pos($s));
+    }
+    return $side;
+}
+
+# Datum vor einem Wert ("10/23:", "12.03.2023", "03/2024") -> Zeitstempel der Pipeline
+sub _ecd_date_iso {
+    my ($d, $m, $y) = @_;
+    $y += ($y < 70 ? 2000 : 1900) if defined $y && $y < 100;
+    return undef unless defined $y && $y >= 1970 && $y <= 2099 && $m >= 1 && $m <= 12;
+    return sprintf('%04d-%02d-UK', $y, $m) unless defined $d;
+    return undef unless $d >= 1 && $d <= 31;
+    return sprintf('%04d-%02d-%02d', $y, $m, $d);
+}
+
+sub _ecd_num {
+    my ($raw) = @_;
+    (my $v = $raw) =~ s/[.,'’\x{2009}\x{202f}]//g;
+    return $v + 0;
+}
+
+# Alle Endothelzelldichte-Werte eines Textes.
+# Rückgabe: Liste von { side => 'R'|'L'|undef, value, comparator, date, raw }
+# Optionen: fallback_side => 'R'|'L' für Werte ohne erkennbare Seite.
+sub extract_ecd_values {
+    my ($text, %o) = @_;
+    return () unless defined $text && length $text;
+    my $t = $text;
+    # nur echte HTML-Tags entfernen: "Visus <0,05 … R>L" darf nicht den Text
+    # zwischen "<" und ">" (über Zeilen hinweg) verschlucken
+    # Abschnitts-Platzhalter der Briefvorlagen ("<FundusR>", "<VorderabschnittL>") tragen die Seite:
+    # als eigene Zeile "RA"/"LA" erhalten, bevor Tags entfernt werden (HTML-Tags sind klein geschrieben)
+    $t =~ s{<\s*/\s*[A-Z][a-z]{2,}[A-Za-z]*?\s*(?:RA|LA|R|L)\s*>}{\n}g;
+    $t =~ s{<\s*[A-Z][a-z]{2,}[A-Za-z]*?\s*(RA|LA|R|L)\s*>}{"\n" . ($1 =~ /^R/ ? 'RA' : 'LA') . "\n"}ge;
+    $t =~ s/<br\s*\/?>/\n/gi;
+    $t =~ s/<\/?(?:td|th)\b[^<>\n]*>/ | /gi;
+    $t =~ s/<\/tr\s*>/\n/gi;
+    $t =~ s/<\/?[a-z][a-z0-9]*\b[^<>\n]*>/ /gi;
+    $t =~ s/[\x{a0}\x{202f}\x{2009}]/ /g;
+    $t =~ s/[\x{2010}-\x{2012}\x{2212}]/-/g;
+    $t =~ s/≥/>=/g; $t =~ s/≤/<=/g;
+    $t =~ s/\*\*|__//g;                                     # Markdown-Fettdruck
+    $t =~ s/(?:^|\n)\s*\|?\s*:?-{3,}[-|:\s]*(?=\n|$)/\n/g;  # Markdown-Tabellentrenner
+
+    my @out;
+    my ($carry, $carry_side, $sec_side) = (0, undef, undef);
+    # Spaltenkopf "RA ⏎ LA" direkt untereinander: die folgenden Wertzeilen in dieser Reihenfolge
+    my (@side_queue, $prev_hdr);
+    for my $line (split /\n/, $t) {
+        if ($line !~ /\S/) { $carry = 0; next; }
+        # Abschnittsüberschrift nur mit Seite ("Befund RA:", "Linkes Auge")
+        if ($line =~ /^\W*(?:befund\s+|untersuchung\s+)?(RA|LA|OD|OS|rechtes\s+auge|linkes\s+auge|rechts|links)\W*:?\W*$/i) {
+            my $hs = ($1 =~ /^(?:RA|OD|rechte?s?)/i) ? 'R' : 'L';
+            @side_queue = ($prev_hdr, $hs) if defined $prev_hdr && $prev_hdr ne $hs;
+            ($sec_side, $prev_hdr) = ($hs, $hs);
+            next;
+        }
+        $prev_hdr = undef;
+        my $line_side;   # Seite des letzten Werts im vorigen Abschnitt derselben Zeile ("endothel R: 1186; 02/24: 1819")
+        for my $seg (split /;/, $line) {
+            next unless $seg =~ /\d/ || $seg =~ $ECD_KEY_RE;
+            my $has_key  = $seg =~ $ECD_KEY_RE;
+            my $has_unit = $seg =~ /\d\s*$ECD_UNIT_RE/;
+            # Überschrift ohne Wert ("Spekularmikroskopie RA:") -> gilt für die nächsten Zeilen
+            if ($has_key && $seg !~ /\d/) {
+                $carry = 3;
+                $carry_side = _ecd_last_side($seg);
+                next;
+            }
+            # Fortsetzung nach ";" in derselben Zeile, wenn der Abschnitt mit Seite oder Datum beginnt
+            # ("EZD R: 2400; L: 2600", "endothel L: 621; 10/19: 1340")
+            my $cont = (defined $line_side && $seg =~ /^\s*(?:(?:RA|LA|OD|OS|R|L|rechts|links|re\.?|li\.?)\b|[\d.\/]+\s*:)/i) ? 1 : 0;
+            my $carried = (!$has_key && !$has_unit && ($carry > 0 || $cont)) ? 1 : 0;
+            next unless $has_key || $has_unit || $carried;
+
+            # Datumsangaben merken und durch Leerzeichen gleicher Länge ersetzen
+            my @dates;
+            my $s = $seg;
+            while ($s =~ /(?<![\d.\/])((?:[0-3]?\d)\.(?:[01]?\d)\.((?:19|20)?\d{2}))(?![\d.])/g) {
+                my $raw = $1; my ($p) = ($-[1]);
+                my ($d, $m, $y) = split /\./, $raw;
+                push @dates, [$p, _ecd_date_iso($d, $m, $y)];
+            }
+            $s =~ s{(?<![\d.\/])((?:[0-3]?\d)\.(?:[01]?\d)\.(?:19|20)?\d{2})(?![\d.])}{' ' x length $1}ge;
+            while ($s =~ /(?<![\d.\/])((?:0?[1-9]|1[0-2])[\/.]((?:19|20)\d{2}|\d{2}))(?=\s*[:)\],]|\s|$)(?!\s*(?:Z|zellen|cells)\b)/gi) {
+                my ($raw, $p) = ($1, $-[1]);
+                my ($m, $y) = split /[\/.]/, $raw;
+                # zweistelliges Jahr nur mit Doppelpunkt/Klammer danach oder direkt vor einem Wert ("06/18 1411")
+                next if length($y) == 2 && substr($s, $+[1]) !~ /^\s*[:)\]]|^\s+[<>]?\s*\d{1,2}[.,'’]?\d{2,3}(?![\d\/])/;
+                push @dates, [$p, _ecd_date_iso(undef, $m, $y)];
+                substr($s, $p, length $raw) = ' ' x length $raw;
+            }
+            # Jahr als Beschriftung ("2014: 855", "Endothelzelldichte 2022: …")
+            while ($s =~ /(?<![\d.\/])((?:19|20)\d{2})(?=\s*:)/g) {
+                my ($raw, $p) = ($1, $-[1]);
+                push @dates, [$p, sprintf('%04d-UK-UK', $raw)];
+                substr($s, $p, length $raw) = ' ' x length $raw;
+            }
+            @dates = sort { $a->[0] <=> $b->[0] } @dates;
+
+            # Klammern mit Vorbefunden oder Spenderwerten ausblenden ("(Vorbefund 1300)", "(Spender 2600)")
+            # (Vorbefunde in Klammern bleiben: mit eigenem Datum zählen sie, ohne fallen sie weg)
+            $s =~ s{(\([^()]*\))}{ my $x = $1; ($x =~ $ECD_DONOR_RE || $x =~ $ECD_GRAFT_RE) ? ' ' x length $x : $x }ge;
+            next if $s =~ $ECD_DONOR_RE || $s =~ /\bmismatch\w*|\bhla[- ]?(?:a|b|c|dr|typ\w*|match\w*)\b/i;
+            # äußere Klammerbereiche ("(2014: 855)", "(863 Zellen/mm² (07/2013))")
+            my (@par, @stack);
+            while ($s =~ /([()])/g) {
+                if ($1 eq '(') { push @stack, $-[1]; }
+                elsif (@stack) { my $o = pop @stack; push @par, [$o, $+[1]] unless @stack; }
+            }
+            push @par, [$stack[0], length $s] if @stack;   # nicht geschlossen
+            my $par_of = sub { my $x = shift; for (@par) { return $_ if $x >= $_->[0] && $x < $_->[1]; } return undef; };
+
+            # Schlüsselpositionen (Wertebereich beginnt nach dem Schlüssel)
+            my (@keys, %key_delta, $key0);
+            while ($s =~ /$ECD_KEY_RE/g) {
+                $key0 //= $-[0];
+                push @keys, $+[0];
+                $key_delta{ $+[0] } = 1 if substr($s, $-[0], $+[0] - $-[0]) =~ /verlust|abnahme|reduktion/i;
+            }
+            my $zone_start = @keys ? $keys[0] : ($carried ? 0 : undef);
+
+            my @hits;
+            my $prev_end = defined $zone_start ? $zone_start : 0;
+            while ($s =~ /(?<![\d.,\w])([<>]=?\s*|ca\.?\s*|~\s*)?(\d{1,2}[.,'’]\d{3}|\d{3,4})(?![\d]|[.,]\d)(\s*-\s*\d{3,4}(?!\d))?/g) {
+                my ($cmp_raw, $num, $range) = ($1 // '', $2, $3);
+                my ($st, $en) = ($-[2], $+[0]);
+                my $after = substr($s, $en);
+                # "0520/07" (Datum), führende Null, "/" mit kurzer Zahl dahinter
+                next if $num =~ /^0/ || $after =~ /^\/\d{1,2}(?!\d)/;
+                next if $after =~ /^\s*(?:%|prozent|µm|μm|um\b|mmhg|dpt|j(?:ahre?)?\b|mm\b(?!\s*[²2^]))/i;
+                my $unit_here = $after =~ /^\s*$ECD_UNIT_RE/ ? 1 : 0;
+                # direkt angehängte Buchstaben: "1000er Silikonöl", "5000cSt"; erlaubt "1840mm2", "1200Ze/mm2"
+                next if $after =~ /^\p{L}/ && !$unit_here && $after !~ /^(?:q\.?\s*mm|mm\s*\^?\s*[2²])(?![\p{L}\d])/i;
+                next if !$unit_here && $after =~ /^\s*(?:er\b|cs\b|cst\b|mpas\b)/i
+                     || substr($s, $en, 30) =~ /^\s*(?:er\s+)?(?:silikon|silicon|öl\b|oel\b)/i;
+                # Silikonöl-Viskosität vor dem Wert: "Öl 1000", "Silikonöl 5000", "Siluron 2000"
+                next if !$unit_here && substr($s, 0, $st) =~ /(?:\böl|\boel|\boil|silikon\w*|silicon\w*|siluron|oxane|densiron|tamponade\w*|ölwechsel|ölentfernung|öl-?ablass\w*)\s*[:=(]?\s*(?:ca\.?\s*)?$/i;
+                my $in_zone = 0;
+                if (defined $zone_start && $st >= $zone_start) {
+                    my $between = substr($s, $zone_start, $st - $zone_start);
+                    # andere Messgröße zwischen Schlüssel und Wert?
+                    my $last_key = $zone_start;
+                    for my $k (@keys) { $last_key = $k if $k <= $st; }
+                    my $btw_key = substr($s, $last_key, $st - $last_key);
+                    $in_zone = ($btw_key !~ $ECD_STOP_RE && !$key_delta{$last_key}) ? 1 : 0;
+                }
+                next unless $unit_here || $in_zone;
+                next if !$unit_here && $after =~ /^\s*:/;                 # Beschriftung/Datum
+                my $v = _ecd_num($num);
+                next if $v < 100 || $v > 5000;
+                # Jahreszahlen ("stabil zu 2019", "(2021)") sind keine Werte
+                if (!$unit_here && $num =~ /^(?:19[5-9]|20\d)\d$/) {
+                    my $pre = substr($s, 0, $st);
+                    next if $pre =~ /\b(?:zu|seit|vo[nm]|im|in|bis|ab|jahr\w*|stand|aus|anno|befund)\s*$/i
+                         || ($pre =~ /\(\s*$/ && $after =~ /^\s*\)/)
+                         || ($pre !~ /$ECD_KEY_RE[\s:=]*(?:(?:RA|LA|OD|OS|R|L|rechts|links|re\.?|li\.?)\b[\s:=.]*)?(?:ca\.?\s*)?$/i
+                             && !(@hits && substr($s, $prev_end, $st - $prev_end)
+                                  =~ /^\s*(?:$ECD_UNIT_RE)?[\s,\/|:=]*(?:(?:RA|LA|OD|OS|R|L|rechts|links|re\.?|li\.?)\b[\s:=.]*)?$/i));
+                }
+                my $before = substr($s, $prev_end, $st - $prev_end);
+                $before = substr($s, 0, $st) if $unit_here && !$in_zone;
+                next if substr($s, 0, $st) =~ $ECD_DELTA_RE;
+                my $cmp = '=';
+                $cmp = $1 if $cmp_raw =~ /([<>]=?)/;
+                push @hits, { st => $st, en => $en, value => $v, comparator => $cmp,
+                              before => $before, after => $after, raw => $num };
+                $prev_end = $en;
+            }
+            next unless @hits;
+
+            # Datum je Wert: Werte in Klammern nehmen ein Datum aus ihrer Klammer (auch
+            # dahinter, "(863 (07/2013))"), sonst die letzte Datumsangabe davor außerhalb
+            # fremder Klammern; "aktuell"/"heute" dazwischen -> Briefdatum
+            my $prev_en = 0;
+            for my $h (@hits) {
+                my $hp = $par_of->($h->{st});
+                $h->{in_par} = $hp ? 1 : 0;
+                $h->{prior}  = $h->{before} =~ $ECD_PRIOR_RE ? 1 : 0;
+                if ($hp) {
+                    my @in = grep { defined $_->[1] && $_->[0] >= $hp->[0] && $_->[0] < $hp->[1] } @dates;
+                    my ($before) = reverse grep { $_->[0] < $h->{st} } @in;
+                    my ($after)  = grep { $_->[0] > $h->{st} } @in;
+                    $h->{date} = ($before // $after // [])->[1];
+                    $h->{own_date} = defined $h->{date} ? 1 : 0;
+                    $prev_en = $h->{en};
+                    next;
+                }
+                for my $d (@dates) {
+                    next unless $d->[0] < $h->{st} && defined $d->[1];
+                    next if $par_of->($d->[0]);
+                    my $now = substr($s, $d->[0], $h->{st} - $d->[0]) =~ /\b(?:aktuell\w*|heute|jetzt|nun|derzeit)\b/i;
+                    $h->{date} = $now ? undef : $d->[1];
+                    $h->{own_date} = (!$now && $d->[0] >= $prev_en) ? 1 : 0;
+                }
+                # reine Datumsklammer direkt hinter dem Wert: "zuletzt 1210 Zellen/mm² (12/17)"
+                if (substr($s, $h->{en}) =~ /^(\s*(?:$ECD_UNIT_RE)?\s*)\(/) {
+                    my $sp = $par_of->($h->{en} + length $1);
+                    if ($sp && !grep { $_->{st} >= $sp->[0] && $_->{st} < $sp->[1] } @hits) {
+                        my ($d) = grep { defined $_->[1] && $_->[0] >= $sp->[0] && $_->[0] < $sp->[1] } @dates;
+                        ($h->{date}, $h->{own_date}) = ($d->[1], 1) if $d;
+                    }
+                }
+                $prev_en = $h->{en};
+            }
+            # Methode (digital/manuell/zentral …) im Umfeld des Werts
+            for my $i (0 .. $#hits) {
+                my $h = $hits[$i];
+                my $nx = $i < $#hits ? $hits[$i + 1]{st} : length $s;
+                my $aft = substr($s, $h->{en}, $nx - $h->{en});
+                $aft =~ s/^\s*$ECD_UNIT_RE//;
+                $aft = substr($aft, 0, 20);
+                $aft =~ s/[,;].*//s;
+                my $kind = sub {
+                    my $x = shift // '';
+                    my ($w) = $x =~ /.*($ECD_METHOD_RE)/s or return undef;   # letztes Methodenwort
+                    return $w =~ /^manu/i ? 'manual' : $w =~ /^(?:digital|automat|numerisch)/i ? 'automated'
+                         : $w =~ /^(?:exzentrisch|peripher)/i ? 'peripheral' : 'central';
+                };
+                # zuerst das Wort vor dem Wert ("Digital 683"), sonst direkt dahinter ("1585 … digital,")
+                $h->{method} = $kind->($h->{before}) // $kind->($aft);
+            }
+            my $same_date = sub { ($_[0]{date} // '') eq ($_[1]{date} // '') };
+
+            # Seiten zuordnen
+            for my $i (0 .. $#hits) {
+                my $h = $hits[$i];
+                $h->{side} = _ecd_last_side($h->{before});
+                if (!$h->{side} && $i == 0) {
+                    # Seite direkt vor dem Schlüssel ("RA: EZD 2400", "LA, Endothel 1900")
+                    my $from = defined $key0 ? ($key0 > 6 ? $key0 - 6 : 0) : 0;
+                    $h->{side} = _ecd_last_side(substr($s, $from, $h->{st} - $from)) if $h->{st} > $from;
+                }
+                if (!$h->{side}) {
+                    my $a = $h->{after};
+                    $a =~ s/^\s*$ECD_UNIT_RE//;
+                    $h->{side} = $a =~ /^\s*\(?\s*(RA|OD|R|re\.?|rechts)\s*\)?(?!\w)/i ? 'R'
+                               : $a =~ /^\s*\(?\s*(LA|OS|L|li\.?|links)\s*\)?(?!\w)/i ? 'L' : undef;
+                }
+            }
+            my @main = grep { !$_->{in_par} } @hits;
+            if (@main == 2 && @hits == 2 && $same_date->(@hits) && !$hits[0]{method} && !$hits[1]{method}
+                && !$hits[0]{prior} && !$hits[1]{prior}) {
+                # "2400/2600" oder "2400 | 2600" ohne Seiten -> rechts/links
+                if (!$hits[0]{side} && !$hits[1]{side}
+                    && substr($s, $hits[0]{en}, $hits[1]{st} - $hits[0]{en}) =~ /^\s*(?:$ECD_UNIT_RE)?\s*[\/|][\s|]*$/) {
+                    ($hits[0]{side}, $hits[1]{side}) = ('R', 'L');
+                }
+                # zwei Werte vom selben Tag, nur einer mit Seite -> der andere die Gegenseite
+                if ((!!$hits[0]{side}) != (!!$hits[1]{side})) {
+                    my ($w, $o) = $hits[0]{side} ? (0, 1) : (1, 0);
+                    $hits[$o]{side} = $hits[$w]{side} eq 'R' ? 'L' : 'R';
+                }
+            }
+            # Verlauf ("EZD RA: 10/24: 1650, 05/25: 1400"), Klammerwerte ("909 (2014: 855)") und
+            # zweite Methode ("Digital 683, manuell 707"): Werte ohne Seite erben die vorige
+            for my $i (1 .. $#hits) {
+                $hits[$i]{side} //= $hits[$i - 1]{side}
+                    if !$same_date->($hits[$i], $hits[$i - 1]) || $hits[$i]{in_par} || $hits[$i]{method} || $hits[$i]{prior};
+            }
+            # zweite Methode mit Seite des ersten Werts, auch wenn vorher die Gegenseite gesetzt wurde
+            for my $i (1 .. $#hits) {
+                $hits[$i]{side} = $hits[$i - 1]{side}
+                    if $hits[$i]{method} && $hits[$i - 1]{method} && $hits[$i - 1]{side}
+                       && $same_date->($hits[$i], $hits[$i - 1]) && !defined _ecd_last_side($hits[$i]{before});
+            }
+            for my $h (@hits) {
+                $h->{side} //= shift @side_queue if @side_queue && @hits == 1;
+                $h->{side} //= $line_side;
+                # Klammerwert ohne eigenes Datum: Zeitpunkt unbekannt -> nicht übernehmen
+                # Vorwert ("zuletzt 1210", "(Vorbefund 1300)") nur mit eigenem Datum
+                next if ($h->{in_par} || $h->{prior}) && !$h->{own_date};
+                $h->{side} //= $carry_side if $carry > 0;
+                $h->{side} //= $sec_side;
+                $h->{side} //= $o{fallback_side};
+                push @out, { side => $h->{side}, value => $h->{value}, comparator => $h->{comparator},
+                             date => $h->{date}, method => $h->{method}, raw => $seg };
+                $line_side = $h->{side} if $h->{side};
+            }
+        }
+        $carry-- if $carry > 0;
+    }
+    return @out;
+}
+
+# Für den Parser: ein Wert -> Quantität, rechts+links -> bilateral
+sub _ecd_quant {
+    my ($text, $fallback_side) = @_;
+    my @v = extract_ecd_values($text, fallback_side => $fallback_side);
+    return undef unless @v;
+    my ($r) = grep { ($_->{side} // '') eq 'R' } @v;
+    my ($l) = grep { ($_->{side} // '') eq 'L' } @v;
+    if ($r && $l) {
+        return { is_bilateral_ecd => 1, right_ecd => $r->{value}, left_ecd => $l->{value},
+                 right_cmp => $r->{comparator}, left_cmp => $l->{comparator},
+                 unit => '{cells}/mm2', comparator => '=' };
+    }
+    my $h = $v[0];
+    return { comparator => $h->{comparator}, value => $h->{value}, unit => '{cells}/mm2',
+             formatted => "$h->{comparator} $h->{value} {cells}/mm2",
+             (defined $h->{side} ? (ecd_side => $h->{side}) : ()) };
+}
+
+sub build_ecd_measurement {
+    my ($side, $value, $cmp, $ts, $method) = @_;
+    my $def = $ECD_LOINC{ $side // '' } or return;
+    $cmp //= '=';
+    my $q = { comparator => $cmp, value => $value + 0, unit => '{cells}/mm2' };
+    return unless loinc_value_plausible($def->[0], $q);
+    return {
+        assay     => { id => $def->[0], label => $def->[1] },
+        value     => { quantity => { comparator => $cmp, value => $value + 0, unit => { label => '{cells}/mm2' } } },
+        modifiers => [
+            { id => 'LP7753-9', label => "Measurement: $cmp $value {cells}/mm2" },
+            ($method ? { id => 'LP7753-9', label => "Method: $method" } : ()),
+            ($side eq 'L' ? { id => 'HP:0012835', label => 'Left' } : { id => 'HP:0012834', label => 'Right' }),
+        ],
+        ($ts ? (timeOfCollection => { timestamp => $ts }) : ()),
+    };
+}
+
+# Seite einer Keratoplastik/Hornhaut-OP im Paket, falls genau eine
+sub _ecd_packet_side {
+    my $pp = shift;
+    my %s;
+    my @proc = (@{ ref $pp->{procedures} eq 'ARRAY' ? $pp->{procedures} : [] },
+                map { $_->{procedure} } grep { ref $_ eq 'HASH' && ref $_->{procedure} eq 'HASH' }
+                    @{ ref $pp->{medicalActions} eq 'ARRAY' ? $pp->{medicalActions} : [] });
+    for my $p (grep { ref $_ eq 'HASH' } @proc) {
+        my $code = $p->{code} // {};
+        next unless ($code->{id} // '') =~ /^OPS:5-12[2-6]/
+                 || ($code->{label} // '') =~ /kerato?plast|keratoplasty|dmek|dsaek|dalk|\bpkp\b|hornhauttranspl|corneal\s+transpl|endothelial\s+keratoplasty/i;
+        my $site = (($p->{bodySite} // {})->{id}) // '';
+        $s{R}++ if $site eq 'HP:0012834';
+        $s{L}++ if $site eq 'HP:0012835';
+    }
+    my @k = keys %s;
+    return @k == 1 ? $k[0] : undef;
+}
+
+# Fehlende EZD-Messungen eines Pakets aus dem Text ergänzen. Ein Wert gilt als
+# vorhanden, wenn das Paket ihn schon (gleicher Zahlenwert, egal welche Seite)
+# so oft enthält, wie er im Text vorkommt. Gibt die neuen Messungen zurück.
+sub ecd_missing_measurements {
+    my ($measurements, $text, $ref_date, $fallback_side) = @_;
+    my %have;
+    for my $m (grep { ref $_ eq 'HASH' } @{ $measurements // [] }) {
+        my $id = (($m->{assay} // {})->{id}) // '';
+        next unless $id eq $ECD_LOINC{R}[0] || $id eq $ECD_LOINC{L}[0];
+        my $v = ((($m->{value} // {})->{quantity} // {})->{value});
+        $have{ $v + 0 }++ if defined $v;
+    }
+    my (@new, @noside);
+    for my $h (extract_ecd_values($text, fallback_side => $fallback_side)) {
+        if ($have{ $h->{value} }) { $have{ $h->{value} }--; next; }
+        unless ($h->{side}) { push @noside, $h; next; }
+        my $m = build_ecd_measurement($h->{side}, $h->{value}, $h->{comparator}, $h->{date} // $ref_date, $h->{method}) or next;
+        push @new, $m;
+    }
+    return wantarray ? (\@new, \@noside) : \@new;
+}
+
+sub ecd_backfill_packet {
+    my ($pp, $text, $ref_date) = @_;
+    return (0, 0) unless ref $pp eq 'HASH' && defined $text && length $text;
+    my $ms = ref $pp->{measurements} eq 'ARRAY' ? $pp->{measurements} : [];
+    my ($new, $noside) = ecd_missing_measurements($ms, $text, $ref_date, _ecd_packet_side($pp));
+    $pp->{measurements} = [ @$ms, @$new ] if @$new;
+    return (scalar @$new, scalar @$noside, $new);
 }
 
 # =========================================================================
@@ -1508,6 +2421,15 @@ sub parse_quantitative_constraint {
     $text =~ s/cm\s*wasser/cmH2O/gi;
     # Spannweiten wie "586-1187 Zellen/mm²" normalisieren (unteren Wert nehmen)
     $text =~ s/(\d+)\s*[-–]\s*\d+\s*(zellen|cells)/$1 $2/gi;
+
+    # PATCH 2026-12-01: Endothelzelldichte (EZD/EZZ/ECD, "Z/qm", "Zellen / mm²",
+    # "Endothel: 2100 Z/qmm", "EZD RA 2400 LA 2600", "2400/2600", "2.345") vor allen
+    # anderen Abfängen, solange keine andere Messgröße im selben Text steht
+    if (($text =~ $ECD_KEY_RE || $text =~ /\d\s*$ECD_UNIT_RE/) && $text !~ $ECD_STOP_RE) {
+        if (my $ecd_q = _ecd_quant($text)) { return $ecd_q; }
+        # Spenderwert, Zellverlust, Vorbefund oder kein Wert: keine EZD-Messung
+        return undef;
+    }
     
     # Bilateral Ophthalmic Pressure Intercept
     if ($text =~ /\b(?:tmax|tensio|iop|augendruck)\s*[:=]?\s*(\d{1,2})\s*[\/;]\s*(\d{1,2})\s*(?:mmhg)?\b/i) {
@@ -1630,14 +2552,10 @@ sub parse_quantitative_constraint {
 
     # PATCH 2026-10-14: Endothelzelldichte direkt am Einheitenmuster erkennen,
     # unabhängig von vorangestellten Datumsangaben ("10/23: 699 Zellen/mm²")
-    if ($text =~ /([<>]=?)?\s*(?<![\d.,\/])(\d{3,4})\s*(?:zellen|z|cells)\s*(?:\/|pro)\s*(?:qmm|mm2|quadratmillimeter)\b/i) {
-        my ($cmp, $v) = ($1 // '=', $2 + 0);
-        return {
-            comparator => $cmp,
-            value      => $v,
-            unit       => '{cells}/mm2',
-            formatted  => "$cmp $v {cells}/mm2"
-        };
+    # PATCH 2026-12-01: über extract_ecd_values (Z/qm, Leerzeichen, Tausenderpunkt)
+    if ($text =~ /\d\s*$ECD_UNIT_RE/) {
+        if (my $ecd_q = _ecd_quant($text)) { return $ecd_q; }
+        return undef if $text =~ $ECD_DONOR_RE || $text =~ /(?:verlust|abnahme|reduktion|r[üu]ckgang|differenz)/i;
     }
 
     # 6. Clinical Rating Scale / Instrument Name extraction
@@ -1732,7 +2650,7 @@ sub parse_quantitative_constraint {
         # -------------------------------------------------------------
         # Endotheldichte
         if ($unit_raw =~ /\b(?:zellen\s*(?:\/|\s*pro\s*)\s*(?:quadratmillimeter|mm2|mm²|mm\^2)|cells\s*\/\s*mm2|cells\s*\/\s*mm²|cells\/mm\^2)\b/i
-            || $clean_text =~ /\b(?:endothel\w*|ecd|cell density)\b/i) {
+            || ($clean_text =~ $ECD_KEY_RE && $unit_raw !~ /^\s*(?:um|mm)\b/i && $clean_text !~ /\b(?:pachy\w*|cct|hornhautdicke)\b/i)) {   # PATCH 2026-12-01
             $unit = '{cells}/mm2';
         }
         # Prozent
@@ -5478,7 +6396,8 @@ sub prepare_loinc_search_term {
             : "LOINC:79726-6 Eye.right Can elevate above midline";
     }
     # Endotheldichte (ECD / EZD)
-    if ($combined_context =~ /\b(?:endothel\w*|cell density|ecd|endothelial cell density|zellen\s*(?:\/|\s*pro\s*)\s*(?:quadratmillimeter|mm2|mm²))\b/i) {
+    # PATCH 2026-12-01: EZD/EZZ, "Z/qm", "Zellen / mm²" (\b nach ² griff nie)
+    if ($combined_context =~ $ECD_KEY_RE || $combined_context =~ /\d\s*$ECD_UNIT_RE/) {
         return $is_left
             ? "LOINC:100077-7 Left cornea Endothelial cells counted"
             : "LOINC:100076-9 Right cornea Endothelial cells counted";
@@ -6567,6 +7486,27 @@ helper generate_phenopacket_impl => sub {
                     next;
                 }
 
+                # PATCH 2026-12-01: Endothelzelldichte direkt auf LOINC 100076-9/100077-7,
+                # beide Augen ("EZD RA 2400 LA 2600", "2400/2600") oder eines mit erkennbarer Seite
+                if ($parsed_quant && $parsed_quant->{is_bilateral_ecd}) {
+                    my @ecd_m = grep { defined }
+                        build_ecd_measurement('R', $parsed_quant->{right_ecd}, $parsed_quant->{right_cmp}, $time_obs // $reference_date),
+                        build_ecd_measurement('L', $parsed_quant->{left_ecd},  $parsed_quant->{left_cmp},  $time_obs // $reference_date);
+                    push @measurement_promises, Mojo::Promise->resolve(\@ecd_m) if @ecd_m;
+                    next;
+                }
+                if ($parsed_quant && ($parsed_quant->{unit} // '') eq '{cells}/mm2') {
+                    my $ecd_side = $parsed_quant->{ecd_side}
+                                // ($item_lat eq 'left' ? 'L' : $item_lat eq 'right' ? 'R' : undef);
+                    if ($ecd_side) {
+                        if (my $ecd_m = build_ecd_measurement($ecd_side, $parsed_quant->{value},
+                                                              $parsed_quant->{comparator}, $time_obs // $reference_date)) {
+                            push @measurement_promises, Mojo::Promise->resolve([ $ecd_m ]);
+                        }
+                        next;
+                    }
+                }
+
                 my $is_explicit_bp = ($parsed_quant && $parsed_quant->{is_blood_pressure})
                     || ($v_text =~ /\b(?:rr|blutdruck|bp|entgleisung)\b/i && $v_text =~ /\b(\d{2,3})\s*[\/;]\s*(\d{2,3})\b/)
                     || ($v_text =~ /^\s*(\d{2,3})\s*[\/;]\s*(\d{2,3})\s*(?:mmhg)?\s*$/i);
@@ -7153,6 +8093,23 @@ helper generate_phenopacket_impl => sub {
             }
             @final_features = @deduped_features;
 
+            # PATCH 2026-12-01: Endothelzelldichte-Netz. Werte, die das Sprachmodell nicht als
+            # eigenes Item geliefert hat oder deren Item verworfen wurde, direkt aus dem Brief
+            # nachtragen (gleiche Logik wie ecd_backfill_task). Nicht in OP-Berichten: dort
+            # stehen fast nur Spenderwerte der Hornhautbank.
+            unless ($op_day || is_op_report($text_content, undef)) {
+                my $ecd_fallback = _ecd_packet_side({ procedures => \@final_procedures, medicalActions => \@medical_actions });
+                my ($ecd_new, $ecd_noside) = ecd_missing_measurements(\@final_measurements, $text_content,
+                                                 normalize_reference_day($reference_date) // $reference_date, $ecd_fallback);
+                if (@$ecd_new) {
+                    push @final_measurements, @$ecd_new;
+                    $self->app->log->info("[ECD NET] Kandidat " . ($candidate_id // '-') . ": " . join(', ',
+                        map { "$_->{assay}{id} = $_->{value}{quantity}{value}" } @$ecd_new));
+                }
+                $self->app->log->warn("[ECD NET] Kandidat " . ($candidate_id // '-') . ": ohne Seite verworfen: "
+                    . join(', ', map { $_->{value} } @$ecd_noside)) if @$ecd_noside;
+            }
+
             # PATCH 2026-11-17: Katarakt-OP-Parameter, denen weder Dokument noch Item eine Seite
             # geben konnte (OP-Bericht: "LA" allein unter der Diagnose, "(L)" am Ende der OPS-Zeile),
             # bekommen die Seite der Linsen-/Phako-Prozedur dieses Pakets, falls genau eine.
@@ -7168,6 +8125,26 @@ helper generate_phenopacket_impl => sub {
                         $self->app->log->info("[CATARACT OP] Seite $pside aus der Linsen-OP: " . join(', ',
                             map { "$_->{assay}{id} = $_->{value}{quantity}{value}" } @cat_m));
                     }
+                }
+            }
+
+            # PATCH 2026-12-22: Keratoplastik-Parameter (Trepanations-/Transplantatdurchmesser, Nahttechnik,
+            # Situationsnähte, Trepanationsverfahren) regelbasiert aus dem ganzen Dokument; Seite notfalls von
+            # der Keratoplastik-Prozedur dieses Pakets. Gleiche Logik wie keratoplasty_backfill_task.
+            if (($ENV{ONTOTRIAL_KP_PARAMS} // '1') ne '0') {
+                my @kp_p = eval { extract_keratoplasty_parameters($text_content,
+                    op_report => ($op_day ? 1 : 0), op_day => $op_day,
+                    ref_date => normalize_reference_day($reference_date) // $reference_date,
+                    fallback_side => _kp_packet_side({ procedures => \@final_procedures })) };
+                $self->app->log->warn("[KERATOPLASTY] Kandidat " . ($candidate_id // '-') . ": $@") if $@;
+                my %kps;
+                my @kp_m = build_keratoplasty_measurements(\@kp_p, \%kps);
+                $self->app->log->info("[KERATOPLASTY] Kandidat " . ($candidate_id // '-') . ": keine Seitenangabe, $kps{no_side} Wert(e) entfallen")
+                    if $kps{no_side};
+                if (@kp_m) {
+                    push @final_measurements, @kp_m;
+                    $self->app->log->info("[KERATOPLASTY] Kandidat " . ($candidate_id // '-') . ": " . join(', ',
+                        map { "$_->{assay}{id} = " . ($_->{value}{quantity} ? $_->{value}{quantity}{value} : $_->{value}{ontologyClass}{label}) } @kp_m));
                 }
             }
 
@@ -10402,6 +11379,25 @@ our %ANON_STATIC_LABELS = (
     'LOINC:64822-A'  => 'Left eye Vitreous cavity endotamponade (local code)',
     'LOINC:64823-A'  => 'Right eye Anterior chamber tamponade (local code)',
     'LOINC:64824-A'  => 'Left eye Anterior chamber tamponade (local code)',
+    # PATCH 2026-12-22: Keratoplastik
+    'LOINC:64827-A'  => 'Right eye Keratoplasty recipient trephination diameter (local code)',
+    'LOINC:64828-A'  => 'Left eye Keratoplasty recipient trephination diameter (local code)',
+    'LOINC:64829-A'  => 'Right eye Keratoplasty donor graft diameter (local code)',
+    'LOINC:64830-A'  => 'Left eye Keratoplasty donor graft diameter (local code)',
+    'LOINC:64831-A'  => 'Right eye Keratoplasty suture technique (local code)',
+    'LOINC:64832-A'  => 'Left eye Keratoplasty suture technique (local code)',
+    'LOINC:64833-A'  => 'Right eye Keratoplasty cardinal sutures, number (local code)',
+    'LOINC:64834-A'  => 'Left eye Keratoplasty cardinal sutures, number (local code)',
+    'LOINC:64835-A'  => 'Right eye Keratoplasty trephination method (local code)',
+    'LOINC:64836-A'  => 'Left eye Keratoplasty trephination method (local code)',
+    'LOINC:64837-A'  => 'Right eye Keratoplasty graft position or purpose (local code)',
+    'LOINC:64838-A'  => 'Left eye Keratoplasty graft position or purpose (local code)',
+    'LOINC:64839-A'  => 'Right eye Keratoplasty running sutures in place, number (local code)',
+    'LOINC:64840-A'  => 'Left eye Keratoplasty running sutures in place, number (local code)',
+    'LOINC:64841-A'  => 'Right eye Keratoplasty laser cut completed manually (local code)',
+    'LOINC:64842-A'  => 'Left eye Keratoplasty laser cut completed manually (local code)',
+    'LOINC:64843-A'  => 'Right eye Keratoplasty extent of manual completion, clock hours (local code)',
+    'LOINC:64844-A'  => 'Left eye Keratoplasty extent of manual completion, clock hours (local code)',
 );
 
 our %ANON_QUALITATIVE = map { $_ => 1 } ('Positive / Detected', 'Examined');
@@ -10681,7 +11677,8 @@ helper anon_phenopacket => sub {
             $value = { quantity => { comparator => $cmp, value => $v + 0, unit => { label => $u } } };
             $vsig  = "$cmp$v$u";
         } elsif (ref $oc eq 'HASH' && ($oc->{id} // '') eq 'NCIT:C25250'
-                 && ($ANON_QUALITATIVE{ $oc->{label} // '' } || ($oc->{label} // '') =~ $TAMPONADE_LABEL_RE)) {   # PATCH 2026-10-23
+                 && ($ANON_QUALITATIVE{ $oc->{label} // '' } || ($oc->{label} // '') =~ $TAMPONADE_LABEL_RE      # PATCH 2026-10-23
+                     || ($oc->{label} // '') =~ $KP_TEXT_LABEL_RE)) {                                           # PATCH 2026-12-22
             $value = { ontologyClass => { id => 'NCIT:C25250', label => $oc->{label} } };
             $vsig  = $oc->{label};
         } else {
@@ -11363,6 +12360,49 @@ post '/BBB/admin/op_report_backfill' => sub {
     my $id  = $c->minion->enqueue(op_report_backfill_task => [{ dry_run => $dry }], { queue => 'backfill' });
     $c->render(json => { job_id => $id, dry_run => $dry,
                          hinweis => "Status: perl backend.pl minion job $id" });
+};
+
+# PATCH 2026-12-01: Nachtrag der Endothelzelldichte starten
+#   curl -X POST 'http://…:3015/BBB/admin/ecd_backfill?dry_run=1'
+#   curl -X POST 'http://…:3015/BBB/admin/ecd_backfill?dry_run=1&limit=200'
+#   curl -X POST 'http://…:3015/BBB/admin/ecd_backfill?ids=123,456'
+post '/BBB/admin/ecd_backfill' => sub {
+    my $c = shift;
+    if (my $tok = $ENV{ONTOTRIAL_EXPORT_TOKEN}) {
+        my $given = $c->req->headers->header('X-Export-Token') // $c->param('token') // '';
+        return $c->render(json => { error => 'Token fehlt oder ist falsch.' }, status => 403) unless $given eq $tok;
+    }
+    my $dry   = $c->param('dry_run') ? 1 : 0;
+    my $limit = ($c->param('limit') // '') =~ /^(\d+)$/ ? $1 + 0 : 0;
+    my @ids   = grep { /^\d+$/ } split /\s*,\s*/, ($c->param('ids') // '');
+    my $id = $c->minion->enqueue(ecd_backfill_task => [{ dry_run => $dry, limit => $limit, ids => \@ids }],
+                                 { queue => 'backfill' });
+    $c->render(json => { job_id => $id, dry_run => $dry, limit => $limit, ids => \@ids,
+                         hinweis => "Status und Liste der Werte: perl backend.pl minion job $id" });
+};
+
+# PATCH 2026-12-22: Nachtrag der Keratoplastik-Parameter starten
+#   curl -X POST 'http://…:3015/BBB/admin/keratoplasty_backfill?dry_run=1'
+#   curl -X POST 'http://…:3015/BBB/admin/keratoplasty_backfill?dry_run=1&limit=500'
+#   curl -X POST 'http://…:3015/BBB/admin/keratoplasty_backfill?ids=123,456'
+#   curl -X POST 'http://…:3015/BBB/admin/keratoplasty_backfill?force=1'   (vorhandene KP-Codes neu berechnen)
+#   curl -X POST 'http://…:3015/BBB/admin/keratoplasty_backfill?dry_run=1&doc_source=op&limit=500'   (nur OP-Berichte)
+post '/BBB/admin/keratoplasty_backfill' => sub {
+    my $c = shift;
+    if (my $tok = $ENV{ONTOTRIAL_EXPORT_TOKEN}) {
+        my $given = $c->req->headers->header('X-Export-Token') // $c->param('token') // '';
+        return $c->render(json => { error => 'Token fehlt oder ist falsch.' }, status => 403) unless $given eq $tok;
+    }
+    my $dry   = $c->param('dry_run') ? 1 : 0;
+    my $force = $c->param('force') ? 1 : 0;
+    my $limit = ($c->param('limit') // '') =~ /^(\d+)$/ ? $1 + 0 : 0;
+    my @ids   = grep { /^\d+$/ } split /\s*,\s*/, ($c->param('ids') // '');
+    my $src   = lc($c->param('doc_source') // '');
+    $src = undef unless $src =~ /^[a-z0-9_]{1,20}$/;
+    my $id = $c->minion->enqueue(keratoplasty_backfill_task => [{ dry_run => $dry, force => $force, limit => $limit, ids => \@ids,
+                                                                  doc_source => $src }], { queue => 'backfill' });
+    $c->render(json => { job_id => $id, dry_run => $dry, force => $force, limit => $limit, ids => \@ids, doc_source => $src,
+                         hinweis => "Status und Liste der Werte: perl backend.pl minion job $id" });
 };
 
 get '/BBB/export/long/:what' => [what => [qw(events patients)]] => sub {
@@ -13130,7 +14170,7 @@ app->minion->add_task(op_report_backfill_task => sub {
     $app->log->info("[OP BACKFILL] Start: $n OP-Berichte" . ($dry ? ' (Probelauf)' : ''));
     while (1) {
         my $rows = $db->query(qq{
-            SELECT id, doc_source, narrative_report, to_char(reference_date::date, 'YYYY-MM-DD') AS rd,
+            SELECT id, pseudonym, doc_source, narrative_report, to_char(reference_date::date, 'YYYY-MM-DD') AS rd,
                    phenopacket_json::text AS pp, md5(phenopacket_json::text) AS h
               FROM candidates
              WHERE id > ? AND $where
@@ -13165,6 +14205,173 @@ app->minion->add_task(op_report_backfill_task => sub {
     $app->log->info("[OP BACKFILL] Fertig: $msg");
     $app->notify_task_progress($task, 'finished', 100, "OP-Nachtrag fertig");
     $job->finish({ %st, total => $n, dry_run => $dry });
+});
+
+# PATCH 2026-12-01: Endothelzelldichte in bestehende Phenopackets nachtragen
+# (EZZ, "Z/qm", "Zellen / mm²", "Endothel: … Z/qmm", RA/LA-Paare usw., die die
+# frühere Pipeline verloren hat). Kein Sprachmodell; idempotent und fortsetzbar,
+# weil Werte, die das Paket schon enthält, übersprungen werden. OP-Berichte bleiben
+# unverändert (dort stehen fast nur Spenderwerte). dry_run => 1 zählt nur;
+# limit => n prüft nur die ersten n passenden Briefe; ids => [..] nur diese Kandidaten.
+app->minion->add_task(ecd_backfill_task => sub {
+    my ($job, $p) = @_;
+    my $app   = $job->app;
+    my $db    = $app->pg->db;
+    my $dry   = $p->{dry_run} ? 1 : 0;
+    my $limit = $p->{limit} && $p->{limit} > 0 ? int $p->{limit} : 0;
+    my @ids   = grep { /^\d+$/ } @{ ref $p->{ids} eq 'ARRAY' ? $p->{ids} : [] };
+    my $task  = 'ecd_backfill';
+    my $rx    = 'endothel|zelldichte|\m(ezd|ezz|ecd)\M|e\.?z\.?d\.|spekular|specular|[0-9][ \t]*(z|zellen|zell\.|cells?)[ \t]*(/|pro|je)[ \t]*(q|mm|sq)';
+    my $where = 'phenopacket_json IS NOT NULL AND narrative_report ~* ?' . (@ids ? ' AND id = ANY(?)' : '');
+    my @bind  = ($rx, (@ids ? (\@ids) : ()));
+    my $n = $db->query("SELECT count(*) FROM candidates WHERE $where", @bind)->array->[0];
+    $n = $limit if $limit && $limit < $n;
+    my %st = map { $_ => 0 } qw(checked updated measurements no_side op_reports skipped_race);
+    my @details;
+    my $last = 0;
+    $app->log->info("[ECD BACKFILL] Start: $n Briefe mit EZD-Kontext" . ($dry ? ' (Probelauf)' : ''));
+    OUTER: while (1) {
+        my $rows = $db->query(qq{
+            SELECT id, doc_source, narrative_report, to_char(reference_date::date, 'YYYY-MM-DD') AS rd,
+                   phenopacket_json::text AS pp, md5(phenopacket_json::text) AS h
+              FROM candidates
+             WHERE id > ? AND $where
+             ORDER BY id LIMIT 500}, $last, @bind)->hashes->to_array;
+        last unless @$rows;
+        for my $r (@$rows) {
+            last OUTER if $limit && $st{checked} >= $limit;
+            $last = $r->{id}; $st{checked}++;
+            if (is_op_report($r->{narrative_report}, $r->{doc_source})) { $st{op_reports}++; next; }
+            my $pp = eval { from_json($r->{pp}) } or next;
+            my $rd = $r->{rd} // eval { $pp->{reference_date} };
+            my ($k, $ns, $new) = eval { ecd_backfill_packet($pp, $r->{narrative_report}, $rd) };
+            if ($@) { $app->log->warn("[ECD BACKFILL] Kandidat $r->{id}: $@"); next; }
+            $st{no_side} += $ns // 0;
+            next unless $k;
+            unless ($dry) {
+                # nur schreiben, wenn das Paket seit dem Lesen unverändert ist
+                my $ok = $db->query('UPDATE candidates SET phenopacket_json = ? WHERE id = ? AND md5(phenopacket_json::text) = ?',
+                                    to_json($pp), $r->{id}, $r->{h})->rows;
+                unless ($ok) { $st{skipped_race}++; next; }
+            }
+            $st{updated}++; $st{measurements} += $k;
+            for my $m (@$new) {
+                push @details, { candidate_id => $r->{id}, loinc => $m->{assay}{id},
+                                 value => $m->{value}{quantity}{value}, comparator => $m->{value}{quantity}{comparator},
+                                 date => ($m->{timeOfCollection} // {})->{timestamp} } if @details < 2000;
+            }
+        }
+        my $pct = int(100 * $st{checked} / ($n || 1));
+        $job->note(progress => $pct, total => $n, %st);
+        $app->notify_task_progress($task, 'backfill', $pct, "EZD-Nachtrag: $st{checked}/$n Briefe, $st{updated} ergänzt");
+    }
+    my $msg = "$st{checked} Briefe geprüft, $st{updated} " . ($dry ? 'würden ergänzt' : 'ergänzt')
+            . " ($st{measurements} Messwerte); ohne erkennbare Seite: $st{no_side}; OP-Berichte übersprungen: $st{op_reports}"
+            . ($st{skipped_race} ? "; $st{skipped_race} wegen gleichzeitiger Änderung übersprungen" : '');
+    $app->log->info("[ECD BACKFILL] Fertig: $msg");
+    $app->notify_task_progress($task, 'finished', 100, "EZD-Nachtrag fertig");
+    $job->finish({ %st, total => $n, dry_run => $dry, message => $msg, details => \@details });
+});
+
+# PATCH 2026-12-22: Keratoplastik-Parameter in bestehende Phenopackets nachtragen
+# (lokale Codes LOINC:64827-A … 64840-A, siehe extract_keratoplasty_parameters). Kein
+# Sprachmodell; idempotent und fortsetzbar: Pakete mit diesen Codes werden übersprungen,
+# außer mit force => 1 (dann neu berechnet und ersetzt, z. B. nach einer Regeländerung).
+# dry_run => 1 zählt nur; limit => n nur die ersten n passenden Briefe; ids => [..] nur diese.
+app->minion->add_task(keratoplasty_backfill_task => sub {
+    my ($job, $p) = @_;
+    my $app   = $job->app;
+    my $db    = $app->pg->db;
+    my $dry   = $p->{dry_run} ? 1 : 0;
+    my $force = $p->{force} ? 1 : 0;
+    my $limit = $p->{limit} && $p->{limit} > 0 ? int $p->{limit} : 0;
+    my @ids   = grep { /^\d+$/ } @{ ref $p->{ids} eq 'ARRAY' ? $p->{ids} : [] };
+    my $task  = 'keratoplasty_backfill';
+    my $src   = defined $p->{doc_source} && $p->{doc_source} =~ /^[a-z0-9_]{1,20}$/ ? $p->{doc_source} : undef;
+    my $rx    = 'trepan|transplantat|keratoplast|\\mp?kp\\M|kreuzstich|fortlaufend|f(ä|ae)den|faden';
+    my $where = 'phenopacket_json IS NOT NULL AND narrative_report ~* ?' . (@ids ? ' AND id = ANY(?)' : '')
+              . ($src ? ' AND lower(doc_source) = ?' : '');
+    my @bind  = ($rx, (@ids ? (\@ids) : ()), ($src ? ($src) : ()));
+    my $n = $db->query("SELECT count(*) FROM candidates WHERE $where", @bind)->array->[0];
+    $n = $limit if $limit && $limit < $n;
+    my %st = map { $_ => 0 } qw(checked updated measurements op_reports skipped_race no_side_docs side_from_sibling);
+    my %per_code;
+    my (@details, @no_side_ids);
+    # Seite aus anderen Briefen desselben Patienten um das OP-Datum (KP-Prozedur mit Seite oder eindeutige Seite im Text)
+    my $sibling_side = sub {
+        my ($r) = @_;
+        return undef unless defined $r->{pseudonym} && length $r->{pseudonym} && $r->{rd};
+        my $sib = $db->query(q{SELECT narrative_report, phenopacket_json::text AS pp FROM candidates
+                                WHERE pseudonym = ? AND id <> ? AND phenopacket_json IS NOT NULL
+                                  AND reference_date::date BETWEEN ?::date - 3 AND ?::date + 60
+                                  AND narrative_report ~* ?}, $r->{pseudonym}, $r->{id}, $r->{rd}, $r->{rd},
+                             'trepan|keratoplast|\\mp?kp\\M')->hashes;
+        my %s;
+        for my $x (@$sib) {
+            my $pp = eval { from_json($x->{pp}) };
+            my $side = ($pp ? _kp_packet_side($pp) : undef) // _kp_doc_side(_cat_normalize($x->{narrative_report} // ''));
+            $s{$side}++ if $side;
+        }
+        my @k = keys %s;
+        return @k == 1 ? $k[0] : undef;
+    };
+    my $last = 0;
+    $app->log->info("[KP BACKFILL] Start: $n Briefe mit Keratoplastik-Kontext" . ($dry ? ' (Probelauf)' : '') . ($force ? ' (force)' : ''));
+    OUTER: while (1) {
+        my $rows = $db->query(qq{
+            SELECT id, doc_source, narrative_report, to_char(reference_date::date, 'YYYY-MM-DD') AS rd,
+                   phenopacket_json::text AS pp, md5(phenopacket_json::text) AS h
+              FROM candidates
+             WHERE id > ? AND $where
+             ORDER BY id LIMIT 500}, $last, @bind)->hashes->to_array;
+        last unless @$rows;
+        for my $r (@$rows) {
+            last OUTER if $limit && $st{checked} >= $limit;
+            $last = $r->{id}; $st{checked}++;
+            $st{op_reports}++ if is_op_report($r->{narrative_report}, $r->{doc_source});
+            my $pp = eval { from_json($r->{pp}) } or next;
+            my $rd = $r->{rd} // eval { $pp->{reference_date} };
+            my %kps;
+            my ($k, $new, $changed) = eval { keratoplasty_backfill_packet($pp, $r->{narrative_report}, $rd, $r->{doc_source}, $force, undef, \%kps) };
+            if ($@) { $app->log->warn("[KP BACKFILL] Kandidat $r->{id}: $@"); next; }
+            if ($kps{no_side}) {
+                my $hint = eval { $sibling_side->({ %$r, rd => $rd }) };
+                if ($hint) {
+                    my %kps2;
+                    my ($k2, $new2, $ch2) = eval { keratoplasty_backfill_packet($pp, $r->{narrative_report}, $rd, $r->{doc_source}, 1, $hint, \%kps2) };
+                    if (!$@ && $k2 > ($k // 0)) { ($k, $new, $changed) = ($k2, $new2, $ch2); $st{side_from_sibling}++; %kps = %kps2; }
+                }
+                if ($kps{no_side}) { $st{no_side_docs}++; push @no_side_ids, $r->{id} if @no_side_ids < 50; }
+            }
+            next unless $changed;
+            unless ($dry) {
+                my $ok = $db->query('UPDATE candidates SET phenopacket_json = ? WHERE id = ? AND md5(phenopacket_json::text) = ?',
+                                    to_json($pp), $r->{id}, $r->{h})->rows;
+                unless ($ok) { $st{skipped_race}++; next; }
+            }
+            next unless $k;
+            $st{updated}++; $st{measurements} += $k;
+            for my $m (@{ $new // [] }) {
+                $per_code{ $m->{assay}{id} }++;
+                push @details, { candidate_id => $r->{id}, loinc => $m->{assay}{id},
+                                 value => ($m->{value}{quantity} ? $m->{value}{quantity}{value} : $m->{value}{ontologyClass}{label}),
+                                 date => ($m->{timeOfCollection} // {})->{timestamp} } if @details < 2000;
+            }
+        }
+        my $pct = int(100 * $st{checked} / ($n || 1));
+        $job->note(progress => $pct, total => $n, %st);
+        $app->notify_task_progress($task, 'backfill', $pct, "Keratoplastik-Nachtrag: $st{checked}/$n Briefe, $st{updated} ergänzt");
+    }
+    my $msg = "$st{checked} Briefe geprüft, $st{updated} " . ($dry ? 'würden ergänzt' : 'ergänzt')
+            . " ($st{measurements} Werte; davon OP-Berichte geprüft: $st{op_reports})"
+            . ($st{skipped_race} ? "; $st{skipped_race} wegen gleichzeitiger Änderung übersprungen" : '')
+            . "; Seite aus anderem Brief: $st{side_from_sibling}; ohne Seite: $st{no_side_docs}"
+            . (@no_side_ids ? ' (z. B. Kandidat ' . join(', ', @no_side_ids[0 .. ($#no_side_ids < 9 ? $#no_side_ids : 9)]) . ')' : '')
+            . '; je Code: ' . join(', ', map { "$_=$per_code{$_}" } sort keys %per_code);
+    $app->log->info("[KP BACKFILL] Fertig: $msg");
+    $app->notify_task_progress($task, 'finished', 100, "Keratoplastik-Nachtrag fertig");
+    $job->finish({ %st, total => $n, dry_run => $dry, force => $force, per_code => \%per_code, message => $msg,
+                   no_side_ids => \@no_side_ids, details => \@details });
 });
 
 app->minion->add_task(validation_prepare_task => sub {
